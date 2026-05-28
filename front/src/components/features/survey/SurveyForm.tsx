@@ -219,7 +219,7 @@ export function SurveyForm({ token }: { token: string }) {
               <p className="text-[11px] font-bold text-[#171717] uppercase tracking-wider mb-4 font-mono" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
                 Seleccione su perspectiva:
               </p>
-              {survey.available_roles.map((r) => (
+              {survey.available_roles.map((r: string) => (
                 <button
                   key={r}
                   onClick={() => setRole(r)}
