@@ -1,10 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import {
   Download, Loader2, CheckCircle, AlertTriangle,
   Lightbulb, TrendingUp, Activity, ChevronDown, ChevronUp,
   ShieldCheck, Hash,
 } from "lucide-react";
+import { Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, ResponsiveContainer, Tooltip as RechartsTooltip } from "recharts";
 
 // ── Panel PMEL / Gobernanza ───────────────────────────────────────────────────
 export function ProGovernancePanel({ caseData }: { caseData: any }) {
@@ -263,19 +265,37 @@ export function ProResultsPanel({ caseData, caseId }: { caseData: any; caseId: s
 
           {/* Scores por dimensión */}
           {scoring.dimension_scores?.length > 0 && (
-            <div style={{ display: "grid", gap: "8px" }}>
-              {scoring.dimension_scores.map((d: any) => (
-                <div key={d.dimension} style={{ display: "grid", gridTemplateColumns: "120px 1fr 60px 60px", gap: "12px", alignItems: "center" }}>
-                  <span style={{ fontSize: "12px", color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>{d.dimension}</span>
-                  <div style={{ height: "6px", background: "rgba(23,23,23,0.08)" }}>
-                    <div style={{ height: "6px", background: d.score >= 70 ? "#56624b" : "#9b6d4d", width: `${d.score}%`, transition: "width 0.7s" }} />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px", alignItems: "center" }}>
+              <div style={{ display: "grid", gap: "8px" }}>
+                {scoring.dimension_scores.map((d: any) => (
+                  <div key={d.dimension} style={{ display: "grid", gridTemplateColumns: "120px 1fr 60px 60px", gap: "12px", alignItems: "center" }}>
+                    <span style={{ fontSize: "12px", color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>{d.dimension}</span>
+                    <div style={{ height: "6px", background: "rgba(23,23,23,0.08)" }}>
+                      <div style={{ height: "6px", background: d.score >= 70 ? "#56624b" : "#9b6d4d", width: `${d.score}%`, transition: "width 0.7s" }} />
+                    </div>
+                    <span style={{ fontSize: "12px", fontWeight: 500, color: "#171717", textAlign: "right" }}>{d.score}</span>
+                    <span style={{ fontSize: "11px", color: d.gap >= 0 ? "#56624b" : "#8b3a3a", textAlign: "right", fontFamily: "IBM Plex Mono, monospace" }}>
+                      {d.gap >= 0 ? "+" : ""}{d.gap}
+                    </span>
                   </div>
-                  <span style={{ fontSize: "12px", fontWeight: 500, color: "#171717", textAlign: "right" }}>{d.score}</span>
-                  <span style={{ fontSize: "11px", color: d.gap >= 0 ? "#56624b" : "#8b3a3a", textAlign: "right", fontFamily: "IBM Plex Mono, monospace" }}>
-                    {d.gap >= 0 ? "+" : ""}{d.gap}
-                  </span>
-                </div>
-              ))}
+                ))}
+              </div>
+
+              {/* Radar Chart Visual */}
+              <div style={{ width: "100%", height: "240px", display: "flex", justifyContent: "center" }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <RadarChart cx="50%" cy="50%" outerRadius="70%" data={scoring.dimension_scores}>
+                    <PolarGrid stroke="rgba(23,23,23,0.1)" />
+                    <PolarAngleAxis dataKey="dimension" tick={{ fill: '#706f69', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' }} />
+                    <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fill: 'rgba(23,23,23,0.3)', fontSize: 10 }} />
+                    <Radar name="Score" dataKey="score" stroke="#56624b" strokeWidth={2} fill="#56624b" fillOpacity={0.15} />
+                    <RechartsTooltip 
+                      contentStyle={{ background: '#171717', border: 'none', borderRadius: '4px', color: '#f4f1ea', fontSize: '11px', fontFamily: 'IBM Plex Mono, monospace' }}
+                      itemStyle={{ color: '#a8d8a8' }}
+                    />
+                  </RadarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
           )}
         </div>

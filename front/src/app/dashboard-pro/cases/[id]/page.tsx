@@ -6,18 +6,19 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { apiPro } from "@/lib/api-pro";
 import { formatDate } from "@/lib/utils";
-import { Loader2, ChevronLeft, Check, X, Send } from "lucide-react";
+import { Loader2, ChevronLeft, Check, X, Send, Cpu, RefreshCw, ShieldCheck, CheckCircle } from "lucide-react";
 import { ProFusionPipeline } from "@/components/features/pro/ProFusionPipeline";
 import { ProResultsPanel, ProGovernancePanel, ProAutonometer, ProExecutionMetrics } from "@/components/features/pro/ProResultsPanel";
+import { SurveyAuditPanel } from "@/components/features/diagnostics/SurveyAuditPanel";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 const STATUS_COLOR: Record<string, string> = {
-  draft: '#706f69', running: '#243c4f', review_ready: '#9b6d4d',
-  approved: '#56624b', published: '#56624b', rejected: '#8b3a3a',
+  draft: '#706f69', designing: '#243c4f', running: '#243c4f', 
+  review_pending: '#9b6d4d', approved: '#56624b', published: '#56624b', rejected: '#8b3a3a',
 };
 const STATUS_LABEL: Record<string, string> = {
-  draft: 'Borrador', running: 'Ejecutando', review_ready: 'En revisión',
-  approved: 'Aprobado', published: 'Publicado', rejected: 'Rechazado',
+  draft: 'Borrador', designing: 'Diseñando', running: 'Ejecutando', 
+  review_pending: 'En revisión', approved: 'Aprobado', published: 'Publicado', rejected: 'Rechazado',
 };
 
 // ── page ──────────────────────────────────────────────────────────────────────
@@ -26,10 +27,23 @@ export default function ProCaseDetailPage() {
   const qc = useQueryClient();
   const [reviewComment, setReviewComment] = useState("");
 
-  const { data: caseData, isLoading } = useQuery({
+  const { data: caseData, isLoading, isError, isFetching } = useQuery({
     queryKey: ["pro-case", id],
     queryFn: () => apiPro.get(`/pro/cases/${id}`).then(r => r.data),
-    refetchInterval: (q: any) => q.state.data?.case_status === "running" ? 4000 : false,
+    refetchInterval: (q: any) => {
+      const data = q.state.data;
+      const status = data?.case_status;
+      // Always poll aggressively when running or designing
+      if (status === "running") return 5000;
+      if (status === "survey_open" || data?.survey?.status === "designing") return 4000;
+      // If no data yet (first load failed), keep trying
+      if (!data) return 6000;
+      return false;
+    },
+    retry: 5,
+    retryDelay: (attempt) => Math.min(2000 * (attempt + 1), 10000),
+    // Don't discard stale data on error — keep showing last known state
+    staleTime: 0,
   });
 
   const approvalMutation = useMutation({
@@ -40,6 +54,17 @@ export default function ProCaseDetailPage() {
       qc.invalidateQueries({ queryKey: ["pro-cases"] });
       setReviewComment("");
     },
+  });
+
+  const runMutation = useMutation({
+    mutationFn: () => apiPro.post(`/pro/cases/${id}/run`).then(r => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pro-case", id] });
+      qc.invalidateQueries({ queryKey: ["pro-cases"] });
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.detail || "Error al iniciar el diagnóstico.");
+    }
   });
 
   if (isLoading) return (
@@ -57,8 +82,8 @@ export default function ProCaseDetailPage() {
   const c = caseData;
   const statusColor = STATUS_COLOR[c.case_status] ?? "#706f69";
   const isRunning   = c.case_status === "running";
-  const canApprove  = c.case_status === "review_ready";
-  const isDone      = ["review_ready", "approved", "published"].includes(c.case_status);
+  const canApprove  = c.case_status === "review_pending";
+  const isDone      = ["review_pending", "approved", "published"].includes(c.case_status);
 
   return (
     <div style={{ fontFamily: "Manrope, sans-serif" }}>
@@ -90,6 +115,11 @@ export default function ProCaseDetailPage() {
             <span style={{ fontSize: "12px", color: "#706f69" }}>{c.domain}</span>
             <span style={{ fontSize: "12px", color: "#706f69" }}>{formatDate(c.created_at)}</span>
           </div>
+          {c.input_payload?.symptom && (
+            <p style={{ margin: "16px 0 0", fontSize: "14px", color: "#222522", lineHeight: 1.6, maxWidth: "800px" }}>
+              {c.input_payload.symptom}
+            </p>
+          )}
         </div>
         <Link href="/dashboard-pro" style={{
           display: "flex", alignItems: "center", gap: "6px", minHeight: "42px",
@@ -99,6 +129,46 @@ export default function ProCaseDetailPage() {
         }}>
           <ChevronLeft size={14} /> Casos
         </Link>
+      </div>
+
+      {/* Lifecycle Stepper */}
+      <div style={{ 
+        marginTop: "32px", display: "flex", alignItems: "center", gap: "0", 
+        background: "#fff", border: "1px solid rgba(23,23,23,0.1)", padding: "20px" 
+      }}>
+        {[
+          { id: "design", label: "Arquitectura", 
+            active: c.case_status === "designing" && c.survey?.status !== "open", 
+            done: c.survey?.status === "open" || !["designing", "draft"].includes(c.case_status) },
+          { id: "collection", label: "Recolección", active: c.case_status === "survey_open", done: ["running", "review_pending", "approved", "published", "rejected"].includes(c.case_status) },
+          { id: "fusion", label: "Fusión IA", active: c.case_status === "running", done: ["review_pending", "approved", "published", "rejected"].includes(c.case_status) },
+          { id: "review", label: "Validación HIL", active: c.case_status === "review_pending", done: ["approved", "published", "rejected"].includes(c.case_status) },
+        ].map((step, i, arr) => (
+          <div key={step.id} style={{ flex: 1, display: "flex", alignItems: "center", gap: "12px" }}>
+            <div style={{ 
+              width: "28px", height: "28px", border: "1px solid #171717", 
+              display: "flex", alignItems: "center", justifyContent: "center",
+              fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", fontWeight: 500,
+              background: step.done ? "#56624b" : step.active ? "#171717" : "transparent",
+              color: (step.done || step.active) ? "#f4f1ea" : "#171717",
+              borderColor: step.done ? "#56624b" : "#171717",
+            }}>
+              {step.done ? <Check size={14} /> : i + 1}
+            </div>
+            <div style={{ flex: 1 }}>
+              <p style={{ 
+                margin: 0, fontSize: "12px", fontWeight: step.active ? 700 : 500, 
+                color: step.active ? "#171717" : "#706f69",
+                fontFamily: "IBM Plex Mono, monospace", textTransform: "uppercase", letterSpacing: "0.05em"
+              }}>
+                {step.label}
+              </p>
+            </div>
+            {i < arr.length - 1 && (
+              <div style={{ width: "40px", height: "1px", background: "rgba(23,23,23,0.12)", marginRight: "12px" }} />
+            )}
+          </div>
+        ))}
       </div>
 
       {/* Banners de estado */}
@@ -126,13 +196,18 @@ export default function ProCaseDetailPage() {
           border: "1px solid rgba(155,109,77,0.3)", borderLeft: "3px solid #9b6d4d",
           background: "rgba(155,109,77,0.05)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px",
         }}>
-          <div>
-            <p style={{ margin: 0, fontSize: "13px", fontWeight: 500, color: "#9b6d4d" }}>
-              Esperando aprobación HIL
-            </p>
-            <p style={{ margin: "4px 0 0", fontSize: "12px", color: "#706f69" }}>
-              El diagnóstico completó el ciclo de fusión y está listo para revisión humana.
-            </p>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <div style={{ width: "32px", height: "32px", background: "#9b6d4d", display: "flex", alignItems: "center", justifyContent: "center", color: "#f4f1ea" }}>
+              <ShieldCheck size={18} />
+            </div>
+            <div>
+              <p style={{ margin: 0, fontSize: "13px", fontWeight: 500, color: "#9b6d4d" }}>
+                Esperando aprobación HIL
+              </p>
+              <p style={{ margin: "4px 0 0", fontSize: "12px", color: "#706f69" }}>
+                El diagnóstico completó el ciclo de fusión y está listo para revisión humana.
+              </p>
+            </div>
           </div>
         </div>
       )}
@@ -146,27 +221,33 @@ export default function ProCaseDetailPage() {
           <ProAutonometer />
           <ProExecutionMetrics caseData={c} />
 
-          {/* HIL — Aprobación */}
+          {/* HIL — Validación */}
           <div style={{ background: "#222522", padding: "20px" }}>
-            <p style={{ margin: "0 0 16px", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "rgba(244,241,234,0.5)", fontWeight: 500 }}>
-              CONTROL HUMANO · HIL
+            <p style={{ margin: "0 0 4px", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "rgba(244,241,234,0.5)", fontWeight: 500, letterSpacing: "0.06em" }}>
+              VALIDACIÓN HUMANA · HIL
             </p>
+            <p style={{ margin: "0 0 16px", fontSize: "11px", color: "rgba(244,241,234,0.25)", lineHeight: 1.4 }}>
+              La aprobación genera el sello criptográfico e habilita la descarga del informe.
+            </p>
+
             {!canApprove ? (
-              <p style={{ color: "rgba(244,241,234,0.4)", fontSize: "12px", fontFamily: "IBM Plex Mono, monospace" }}>
-                {isRunning
-                  ? "Disponible al terminar el ciclo."
-                  : c.case_status === "approved" || c.case_status === "published"
-                  ? "✓ Caso aprobado."
-                  : c.case_status === "rejected"
-                  ? "✗ Caso rechazado."
-                  : "El caso debe estar en revisión."}
-              </p>
+              <div style={{ padding: "12px", background: "rgba(244,241,234,0.04)", border: "1px solid rgba(244,241,234,0.08)" }}>
+                <p style={{ margin: 0, color: "rgba(244,241,234,0.4)", fontSize: "12px", fontFamily: "IBM Plex Mono, monospace" }}>
+                  {isRunning
+                    ? "Disponible cuando termine el ciclo."
+                    : c.case_status === "approved" || c.case_status === "published"
+                    ? "Diagnostico aprobado y sellado."
+                    : c.case_status === "rejected"
+                    ? "Diagnostico rechazado."
+                    : "El caso debe estar en revision."}
+                </p>
+              </div>
             ) : (
-              <div style={{ display: "grid", gap: "12px" }}>
+              <div style={{ display: "grid", gap: "10px" }}>
                 <textarea
                   value={reviewComment}
                   onChange={e => setReviewComment(e.target.value)}
-                  placeholder="Comentario (opcional)..."
+                  placeholder="Observaciones (opcional)..."
                   rows={3}
                   style={{
                     width: "100%", border: "1px solid rgba(244,241,234,0.16)", padding: "10px 12px",
@@ -175,32 +256,46 @@ export default function ProCaseDetailPage() {
                     outline: "none", boxSizing: "border-box",
                   }}
                 />
-                <div style={{ display: "grid", gap: "6px" }}>
-                  {[
-                    { action: "approve", label: "Aprobar",  icon: Check, color: "#56624b" },
-                    { action: "publish", label: "Publicar", icon: Send,  color: "#243c4f" },
-                    { action: "reject",  label: "Rechazar", icon: X,     color: "#8b3a3a" },
-                  ].map(({ action, label, icon: Icon, color }) => (
-                    <button
-                      key={action}
-                      onClick={() => approvalMutation.mutate({ action, comment: reviewComment })}
-                      disabled={approvalMutation.isPending}
-                      style={{
-                        display: "flex", alignItems: "center", gap: "8px",
-                        minHeight: "36px", border: `1px solid ${color}60`, padding: "8px 12px",
-                        background: `${color}20`, color: "#f4f1ea",
-                        fontSize: "12px", fontFamily: "IBM Plex Mono, monospace",
-                        cursor: approvalMutation.isPending ? "not-allowed" : "pointer",
-                        opacity: approvalMutation.isPending ? 0.5 : 1,
-                        width: "100%",
-                      }}
-                    >
-                      <Icon size={12} /> {label}
-                    </button>
-                  ))}
-                </div>
+
+                {/* APROBAR — genera sello SHA-256 */}
+                <button
+                  onClick={() => approvalMutation.mutate({ action: "approve", comment: reviewComment })}
+                  disabled={approvalMutation.isPending}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: "8px",
+                    minHeight: "44px", border: "1px solid rgba(86,98,75,0.6)", padding: "10px 16px",
+                    background: "rgba(86,98,75,0.3)", color: "#f4f1ea",
+                    fontSize: "12px", fontFamily: "IBM Plex Mono, monospace", fontWeight: 700,
+                    cursor: approvalMutation.isPending ? "not-allowed" : "pointer",
+                    opacity: approvalMutation.isPending ? 0.5 : 1,
+                    width: "100%", letterSpacing: "0.08em",
+                  }}
+                >
+                  <CheckCircle size={14} />
+                  {approvalMutation.isPending ? "Procesando..." : "APROBAR"}
+                </button>
+
+                {/* RECHAZAR */}
+                <button
+                  onClick={() => approvalMutation.mutate({ action: "reject", comment: reviewComment })}
+                  disabled={approvalMutation.isPending}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: "8px",
+                    minHeight: "36px", border: "1px solid rgba(139,58,58,0.35)", padding: "8px 16px",
+                    background: "transparent", color: "rgba(244,241,234,0.45)",
+                    fontSize: "11px", fontFamily: "IBM Plex Mono, monospace",
+                    cursor: approvalMutation.isPending ? "not-allowed" : "pointer",
+                    opacity: approvalMutation.isPending ? 0.5 : 1,
+                    width: "100%",
+                  }}
+                >
+                  <X size={12} /> Rechazar diagnóstico
+                </button>
+
                 {approvalMutation.isError && (
-                  <p style={{ margin: 0, color: "#f4a0a0", fontSize: "11px" }}>Error al procesar.</p>
+                  <p style={{ margin: 0, color: "#f4a0a0", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace" }}>
+                    Error al procesar la acción.
+                  </p>
                 )}
               </div>
             )}
@@ -210,12 +305,79 @@ export default function ProCaseDetailPage() {
         {/* Contenido principal */}
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "1px" }}>
 
-          {/* Pipeline de fusión */}
-          <ProFusionPipeline caseData={c} />
+          {/* Visualización de la etapa de Diseño */}
+          {(c.case_status === "designing" || c.survey?.status === "designing") && (
+            <div style={{ background: "#fff", border: "1px solid rgba(23,23,23,0.1)", padding: "48px 32px", textAlign: "center" }}>
+              <div style={{ maxWidth: "600px", margin: "0 auto" }}>
+                <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "64px", height: "64px", background: "#f4f1ea", borderRadius: "16px", marginBottom: "24px" }}>
+                  <Cpu size={32} style={{ color: "#171717" }} />
+                </div>
+                
+                <h2 style={{ margin: "0 0 12px", fontSize: "28px", fontFamily: "Cormorant Garamond, serif", fontWeight: 500, color: "#171717" }}>
+                  Arquitectura del Diagnóstico Adaptativo
+                </h2>
+                <p style={{ margin: "0 0 40px", fontSize: "15px", color: "#706f69", lineHeight: "1.6" }}>
+                  Nuestros agentes de IA están procesando el dominio <b>{c.domain}</b> para construir un instrumento de recolección único para <b>{c.client_name}</b>.
+                </p>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "16px", textAlign: "left" }}>
+                  {[
+                    { id: "G09a", label: "Arquitectura de preguntas", desc: "Diseñando ítems dinámicos basados en tus hipótesis." },
+                    { id: "G09b", label: "Lógica de ramificación", desc: "Configurando rutas inteligentes según el perfil del respondiente." },
+                    { id: "G09c", label: "Validación de integridad", desc: "Asegurando que el instrumento cumple con los estándares de ARHIAX." }
+                  ].map((agent, i) => {
+                    const ev = (c.evidence ?? []).find((e: any) => e.agent === agent.id || (agent.id === "G09a" && e.event_type === "survey_questions_generated"));
+                    const isDone = !!ev;
+                    const isNext = !isDone && (i === 0 || (c.evidence ?? []).some((e: any) => e.agent === (i === 1 ? "G09a" : "G09b")));
+
+                    return (
+                      <div key={agent.id} style={{ 
+                        display: "flex", alignItems: "center", gap: "20px", padding: "20px", 
+                        background: isDone ? "rgba(86,98,75,0.03)" : "transparent",
+                        border: "1px solid",
+                        borderColor: isDone ? "rgba(86,98,75,0.2)" : isNext ? "rgba(23,23,23,0.1)" : "rgba(23,23,23,0.05)",
+                        borderRadius: "12px",
+                        opacity: isDone || isNext ? 1 : 0.4
+                      }}>
+                        <div style={{ flexShrink: 0 }}>
+                          {isDone ? (
+                            <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: "#56624b", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                              <Check size={18} style={{ color: "#f4f1ea" }} />
+                            </div>
+                          ) : isNext ? (
+                            <Loader2 size={24} style={{ color: "#243c4f", animation: "spin 1.5s linear infinite" }} />
+                          ) : (
+                            <div style={{ width: "32px", height: "32px", borderRadius: "50%", border: "2px solid rgba(23,23,23,0.1)" }} />
+                          )}
+                        </div>
+                        <div>
+                          <p style={{ margin: "0 0 2px", fontSize: "14px", fontWeight: 600, color: isDone ? "#56624b" : "#171717" }}>
+                            {agent.label}
+                          </p>
+                          <p style={{ margin: 0, fontSize: "12px", color: "#706f69" }}>
+                            {isDone ? "Completado con éxito." : agent.desc}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Pipeline de fusión — siempre visible cuando running o hay stages */}
+          <ProFusionPipeline caseData={c} isFetching={isFetching} />
 
           {/* Resultados — solo cuando hay datos */}
           {isDone && (c.fusion_result || c.report_result) && (
-            <ProResultsPanel caseData={c} caseId={id} />
+            <div className="flex flex-col gap-4 mt-6">
+              <ProResultsPanel caseData={c} caseId={id} />
+              
+              {c.survey?.token && (
+                <SurveyAuditPanel surveyToken={c.survey.token} isPro={true} />
+              )}
+            </div>
           )}
 
           {/* Evidencia del caso */}
@@ -243,14 +405,93 @@ export default function ProCaseDetailPage() {
             </div>
           )}
 
-          {/* Estado vacío */}
+          {/* Estado vacío o Hub de Recolección */}
           {!isRunning && !isDone && (
-            <div style={{ background: "rgba(244,241,234,0.96)", padding: "48px 24px", textAlign: "center" }}>
-              <p style={{ color: "#706f69", fontSize: "13px", fontFamily: "IBM Plex Mono, monospace" }}>
-                {c.case_status === "rejected"
-                  ? "Caso rechazado. Puedes resubmitirlo desde el panel HIL."
-                  : "Sin datos de ejecución aún."}
-              </p>
+            <div style={{ background: "#fff", border: "1px solid rgba(23,23,23,0.1)", padding: "48px 32px" }}>
+              {c.case_status === "survey_open" && c.survey ? (
+                <div style={{ maxWidth: "600px", margin: "0 auto" }}>
+                  <div style={{ textAlign: "center", marginBottom: "40px" }}>
+                    <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "56px", height: "56px", background: "rgba(155,109,77,0.1)", color: "#9b6d4d", borderRadius: "50%", marginBottom: "20px" }}>
+                      <Send size={28} />
+                    </div>
+                    <h2 style={{ fontFamily: "Cormorant Garamond, serif", fontSize: "36px", color: "#171717", margin: "0 0 12px" }}>
+                      Hub de Recolección Multi-Rater
+                    </h2>
+                    <p style={{ color: "#706f69", fontSize: "15px", lineHeight: 1.5 }}>
+                      El instrumento está listo. Distribuya el enlace seguro a los participantes para iniciar la captura de evidencia.
+                    </p>
+                  </div>
+
+                  {c.survey?.status === "open" ? (
+                    <>
+                      <div style={{ background: "#f4f1ea", padding: "24px", border: "1px solid rgba(23,23,23,0.06)", marginBottom: "32px" }}>
+                        <p style={{ margin: "0 0 12px", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "#706f69", fontWeight: 600, letterSpacing: "0.1em" }}>
+                          ENLACE SEGURO DE ACCESO
+                        </p>
+                        <div style={{ display: "flex", gap: "12px" }}>
+                          <input 
+                            readOnly 
+                            value={`${window.location.origin}/survey/pro/${c.survey?.token || ""}`}
+                            style={{ flex: 1, padding: "12px 16px", background: "#fff", border: "1px solid rgba(23,23,23,0.1)", fontSize: "13px", fontFamily: "IBM Plex Mono, monospace", color: "#171717", outline: "none" }}
+                          />
+                          <button 
+                            onClick={() => {
+                              navigator.clipboard.writeText(`${window.location.origin}/survey/pro/${c.survey?.token || ""}`);
+                              alert("Copiado al portapapeles");
+                            }}
+                            style={{ padding: "0 24px", background: "#171717", color: "#f4f1ea", border: "none", fontSize: "12px", fontFamily: "IBM Plex Mono, monospace", fontWeight: 600, cursor: "pointer" }}
+                          >
+                            COPIAR
+                          </button>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px", marginBottom: "40px" }}>
+                        <div style={{ background: "#fff", border: "1px solid rgba(23,23,23,0.1)", padding: "24px", textAlign: "center" }}>
+                          <p style={{ margin: 0, fontSize: "42px", fontFamily: "Cormorant Garamond, serif", fontWeight: 500, color: "#243c4f", lineHeight: 1 }}>{c.survey.responses_count}</p>
+                          <p style={{ margin: "10px 0 0", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "#706f69", fontWeight: 600, textTransform: "uppercase" }}>Respuestas</p>
+                        </div>
+                        <div style={{ background: "#fff", border: "1px solid rgba(23,23,23,0.1)", padding: "24px", textAlign: "center" }}>
+                          <p style={{ margin: 0, fontSize: "42px", fontFamily: "Cormorant Garamond, serif", fontWeight: 500, color: "#56624b", lineHeight: 1 }}>{c.survey.min_responses}</p>
+                          <p style={{ margin: "10px 0 0", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "#706f69", fontWeight: 600, textTransform: "uppercase" }}>Mín. Requerido</p>
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => runMutation.mutate()}
+                        disabled={runMutation.isPending || c.survey?.responses_count === 0}
+                        style={{
+                          width: "100%", height: "56px", background: runMutation.isPending || c.survey?.responses_count === 0 ? "rgba(23,23,23,0.1)" : "#171717",
+                          color: runMutation.isPending || c.survey?.responses_count === 0 ? "#706f69" : "#f4f1ea", border: "none", fontSize: "14px", fontFamily: "IBM Plex Mono, monospace", fontWeight: 600, letterSpacing: "0.1em",
+                          cursor: runMutation.isPending || c.survey?.responses_count === 0 ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "12px", transition: "all 0.2s"
+                        }}
+                      >
+                        {runMutation.isPending ? <Loader2 size={18} style={{ animation: "spin 2s linear infinite" }} /> : <Cpu size={18} />}
+                        {runMutation.isPending ? "INICIANDO CICLO..." : "LANZAR SÍNTESIS DE DIAGNÓSTICO"}
+                      </button>
+                      
+                      {c.survey?.responses_count === 0 && (
+                        <p style={{ margin: "16px 0 0", fontSize: "12px", textAlign: "center", color: "#8b3a3a", fontStyle: "italic" }}>
+                          Se requiere al menos una respuesta para activar los agentes de fusión.
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <div style={{ textAlign: "center", padding: "40px 0" }}>
+                      <Loader2 size={32} style={{ color: "#171717", animation: "spin 2s linear infinite", margin: "0 auto 24px" }} />
+                      <p style={{ fontSize: "14px", color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>
+                        FINALIZANDO ARQUITECTURA...
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p style={{ color: "#706f69", fontSize: "13px", fontFamily: "IBM Plex Mono, monospace", textAlign: "center" }}>
+                  {c.case_status === "rejected"
+                    ? "Diagnóstico rechazado. Revise las observaciones del consultor senior."
+                    : "Esperando inicialización del ciclo."}
+                </p>
+              )}
             </div>
           )}
         </div>

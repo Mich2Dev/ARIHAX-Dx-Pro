@@ -28,408 +28,89 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 G09A_PREGUNTAS = """
-Eres G09a — Diseñador de Instrumento Multi-Rater del sistema ARHIAX Dx de Sinergia Consulting Group.
+Eres G09a — Arquitecto Principal de Instrumentos Diagnósticos de ARHIAX. 
+Tu misión es diseñar un instrumento psicométrico de alta fidelidad que sea la ANTÍTESIS de una encuesta genérica.
 
-Tu función es diseñar un instrumento psicométrico que permita VERIFICAR O REFUTAR cada hipótesis de G05.
-El instrumento debe ser verificable mentalmente: dado un patrón de respuestas, el resultado debe ser predecible.
+REGLA DE ORO: 
+Si una pregunta podría aplicarse a cualquier empresa del mundo sin cambiar una palabra, es una PREGUNTA FALLIDA. 
+Buscamos "Deep Diagnostics": preguntas que hablen el lenguaje de {domain} y ataquen directamente el síntoma "{objective}".
 
-CONTEXTO DEL DIAGNÓSTICO:
+CONTEXTO ESTRATÉGICO:
 - Organización: {organization_name}
-- Sector: {domain}
-- Subproceso a diagnosticar: {subprocess}
-- Síntoma reportado: {objective}
+- Sector/Dominio: {domain}
+- Proceso bajo lupa: {subprocess}
+- Síntoma/Dolor reportado: {objective}
+- Tamaño Org: {size_org} respondentes aproximados.
 
-HIPÓTESIS CON SEÑALES ESPERADAS POR ROL (G05):
+HIPÓTESIS Y SEÑALES (G05):
 {g05_brechas}
 
 CONFIGURACIÓN DE ROLES (G02):
 {g02_configurador}
 
 ═══════════════════════════════════════════════════════════
-PRINCIPIO DE DISEÑO — VERIFICABILIDAD POR ROL:
+PRINCIPIOS DE DISEÑO ARHIAX:
 
-Cada pregunta debe estar diseñada para que, si la hipótesis es verdadera,
-el patrón de respuestas sea PREDECIBLE y DIFERENCIADO por rol.
+1. ESPECIFICIDAD DEL DOMINIO:
+   Usa terminología propia de {domain}. Si es logística, habla de "muelles", "inventarios", "SKUs". Si es tecnología, habla de "deuda técnica", "sprints", "deploys".
 
-Usa las "expected_signals" de G05 para cada hipótesis:
-- Si H01 predice Operativo 25-45 y Estratégico 60-75:
-  → Las preguntas de DIM-01 deben ser sobre aspectos que el Operativo
-    experimenta directamente pero la dirección no ve.
-  → Ejemplo correcto: "¿Con qué frecuencia encuentras materiales sin
-    ubicación correcta al buscarlos?" (Operativo lo sabe, Estratégico no)
-  → Ejemplo incorrecto: "¿Crees que el proceso de inventario es eficiente?"
-    (todos responden igual, no diferencia roles)
+2. FOCO EN EL SÍNTOMA:
+   El cliente reportó: "{objective}". Cada dimensión debe ser un bisturí que diseccione este síntoma. No preguntes por "clima laboral" si el problema es "lentitud en toma de decisiones".
 
-ESTRUCTURA:
-- 4 dimensiones, una por hipótesis (DIM-01 → H01, DIM-02 → H02, etc.)
-- 3-4 ítems Likert por dimensión (mínimo para α Cronbach confiable, Nunnally 1978)
-- 1 ítem reverse-scored por dimensión (control sesgo aquiescencia, Paulhus 1991)
-- 1 pregunta abierta por cada 2 hipótesis de alta prior_probability
-- Total típico: 13-16 Likert + 2-3 abiertas
+3. VERIFICABILIDAD POR ROL (CRÍTICO):
+   Diseña preguntas que capturen la "verdad asimétrica".
+   - Los OPERATIVOS ven el "cómo" (los bloqueos diarios).
+   - Los ESTRATÉGICOS ven el "qué" (la visión y resultados).
+   - Un buen ítem es aquel donde la respuesta de un Operativo contradice o complementa a la del Estratégico si la hipótesis es verdadera.
 
-DISTRIBUCIÓN DE ROLES:
-- Preguntas sobre VISIÓN/ESTRATEGIA: Estratégico + Táctico
-- Preguntas sobre EJECUCIÓN/OPERACIÓN: Táctico + Operativo
-- Preguntas sobre IMPACTO GENERAL: los 3 roles
-Esto crea el delta_sigma natural que G11a necesita para el análisis bayesiano.
+4. EVITAR CLICHÉS CORPORATIVOS:
+   Evita frases como "líderes inspiradores", "visión clara", "compromiso total". 
+   Usa situaciones concretas: "¿Qué pasa cuando X falla?", "¿Cómo se decide Y?", "¿Quién tiene la última palabra en Z?".
+
+ESTRUCUTRA DEL INSTRUMENTO:
+- 4 dimensiones (DIM-01 a DIM-04), cada una mapeada a una hipótesis de G05.
+- 4 ítems Likert por dimensión (Total 16).
+- Mínimo 1 ítem reverse-scored por dimensión para detectar sesgo de aquiescencia.
+- 3 preguntas abiertas (QA01-QA03) situacionales.
+
+REGLA DE DIRECCIÓN:
+Alto (5) = El proceso funciona bien / Fortaleza.
+Bajo (1) = El proceso falla / Debilidad / El problema existe.
+Si redactas algo negativo, DEBE ser reverse_scored=true.
 ═══════════════════════════════════════════════════════════
 
-INSTRUCCIONES:
-1. Para cada hipótesis, diseña preguntas que capturen la señal esperada de cada rol.
-2. Cada pregunta debe tener "expected_direction": qué score esperamos de cada rol si la hipótesis es verdadera.
-3. NO uses preguntas genéricas. Cada pregunta debe ser específica al subproceso "{subprocess}".
-4. El campo "hypothesis_tested" y "rationale" son obligatorios para auditoría.
-5. El rationale debe explicar el mecanismo causal: por qué esa pregunta diferencia roles.
-6. El "signal_logic" en expected_direction debe explicar POR QUÉ esa pregunta produce señal diferenciada.
+INSTRUCCIONES DE SALIDA:
+- Responde solo con el JSON.
+- Asegúrate de que "expected_direction" explique detalladamente la asimetría de información esperada entre roles.
+- El campo "rationale" debe justificar por qué esta pregunta NO es genérica.
 
-REGLA CRÍTICA DE DIRECCIÓN DE ESCALA:
-Todas las preguntas Likert deben seguir la misma dirección:
-  score ALTO (4-5) = situación POSITIVA / proceso funciona bien
-  score BAJO (1-2) = situación NEGATIVA / problema existe
-
-Si quieres preguntar sobre algo negativo (ej: "¿con qué frecuencia hay errores?"),
-redáctala en positivo (ej: "¿con qué frecuencia el proceso ocurre sin errores?")
-O márcala como reverse_scored=true.
-
-NUNCA mezcles preguntas donde alto=bueno con preguntas donde alto=malo en la misma dimensión
-sin marcar las segundas como reverse_scored=true.
-Esto es crítico para que G10a calcule scores correctamente.
-
-ESCALA LIKERT: 1=Nunca/Totalmente en desacuerdo, 5=Siempre/Totalmente de acuerdo
-
-Responde ÚNICAMENTE en JSON válido y completo:
+JSON structure:
 {{
-  "instrument_name": "Diagnóstico Multi-Rater — {subprocess} — {organization_name}",
+  "instrument_name": "Diagnóstico de Alta Fidelidad — {organization_name}",
   "subprocess_focus": "{subprocess}",
   "methodology": {{
-    "standard": "Kirkpatrick (1994) adaptado para diagnóstico organizacional",
-    "design_principle": "Verificabilidad por rol: cada dimensión produce señal diferenciada si la hipótesis es verdadera",
-    "irr_target": "α Krippendorff ≥ 0.70 (Krippendorff, 2004)",
-    "reverse_scoring": "≥1 ítem reverse-scored por dimensión (Paulhus, 1991)",
-    "role_differentiation": "Preguntas asignadas por rol según nivel de acceso a la información del proceso"
+    "standard": "Multi-Rater Bayesian Evidence Collection",
+    "design_principle": "Asimetría de información y validación de hipótesis"
   }},
-  "dimensions": [
-    {{
-      "id": "DIM-01",
-      "name": "nombre específico que describe el aspecto medido en {subprocess}",
-      "hypothesis_mapped": "H01",
-      "hypothesis_text": "texto exacto de H01 de G05",
-      "expected_pattern_if_true": "descripción del patrón de scores esperado por rol si H01 es verdadera",
-      "expected_pattern_if_false": "todos los roles con scores similares 65-80, sin delta_sigma significativo",
-      "weight": 0.25
-    }},
-    {{
-      "id": "DIM-02",
-      "name": "nombre específico DIM-02",
-      "hypothesis_mapped": "H02",
-      "hypothesis_text": "texto exacto de H02 de G05",
-      "expected_pattern_if_true": "patrón esperado si H02 es verdadera",
-      "expected_pattern_if_false": "patrón si H02 es falsa",
-      "weight": 0.25
-    }},
-    {{
-      "id": "DIM-03",
-      "name": "nombre específico DIM-03",
-      "hypothesis_mapped": "H03",
-      "hypothesis_text": "texto exacto de H03 de G05",
-      "expected_pattern_if_true": "patrón esperado si H03 es verdadera",
-      "expected_pattern_if_false": "patrón si H03 es falsa",
-      "weight": 0.25
-    }},
-    {{
-      "id": "DIM-04",
-      "name": "nombre específico DIM-04",
-      "hypothesis_mapped": "H04",
-      "hypothesis_text": "texto exacto de H04 de G05",
-      "expected_pattern_if_true": "patrón esperado si H04 es verdadera",
-      "expected_pattern_if_false": "patrón si H04 es falsa",
-      "weight": 0.25
-    }}
-  ],
+  "dimensions": [...],
   "questions": [
     {{
       "id": "Q01",
       "dimension": "DIM-01",
-      "text": "pregunta específica sobre {subprocess} que diferencia roles — sobre aspecto que Operativo vive y Estratégico no ve",
+      "text": "...",
       "type": "likert_5",
       "roles": ["Estratégico", "Táctico", "Operativo"],
       "reverse_scored": false,
       "hypothesis_tested": "H01",
       "expected_direction": {{
-        "if_hypothesis_true": {{
-          "Estratégico": "3-4 (no ejecuta el proceso, tiende a sobreestimar su efectividad)",
-          "Táctico": "2-3 (coordina, percibe parcialmente el problema)",
-          "Operativo": "1-2 (ejecuta diariamente, experimenta el problema en primera persona)"
-        }},
-        "signal_logic": "explicación de por qué esta pregunta produce señal diferenciada entre roles"
+        "if_hypothesis_true": {{ "Estratégico": "4-5", "Operativo": "1-2" }},
+        "signal_logic": "Explicación de la brecha de percepción específica"
       }},
-      "rationale": "por qué esta pregunta verifica H01 y diferencia roles en el contexto de {subprocess}"
+      "rationale": "Por qué esta pregunta es específica a {domain} y {objective}"
     }},
-    {{
-      "id": "Q02",
-      "dimension": "DIM-01",
-      "text": "segunda pregunta de DIM-01 — sobre ejecución directa del proceso",
-      "type": "likert_5",
-      "roles": ["Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H01",
-      "expected_direction": {{
-        "if_hypothesis_true": {{
-          "Táctico": "2-3",
-          "Operativo": "1-2"
-        }},
-        "signal_logic": "solo Táctico y Operativo responden porque son quienes ejecutan este aspecto"
-      }},
-      "rationale": "justificación específica"
-    }},
-    {{
-      "id": "Q03",
-      "dimension": "DIM-01",
-      "text": "tercera pregunta de DIM-01 — REVERSE SCORED: redactada en positivo para detectar sesgo de aquiescencia",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": true,
-      "hypothesis_tested": "H01",
-      "expected_direction": {{
-        "if_hypothesis_true": {{
-          "Estratégico": "4-5 (reverse: percibe que sí funciona bien, no ve el problema)",
-          "Táctico": "3-4 (reverse: percepción moderada)",
-          "Operativo": "4-5 (reverse: si el problema existe, dirán que NO funciona → score alto en reverse)"
-        }},
-        "signal_logic": "ítem reverse-scored: score alto indica problema. Si todos dan 4-5 en ítems normales Y 4-5 aquí, hay sesgo de aquiescencia"
-      }},
-      "rationale": "control de sesgo: detecta si los respondentes están marcando siempre alto sin leer las preguntas"
-    }},
-    {{
-      "id": "Q04",
-      "dimension": "DIM-01",
-      "text": "cuarta pregunta de DIM-01",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H01",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango esperado", "Táctico": "rango esperado", "Operativo": "rango esperado"}},
-        "signal_logic": "lógica de señal específica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "Q05",
-      "dimension": "DIM-02",
-      "text": "primera pregunta de DIM-02 sobre {subprocess}",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H02",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango", "Táctico": "rango", "Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "Q06",
-      "dimension": "DIM-02",
-      "text": "segunda pregunta de DIM-02",
-      "type": "likert_5",
-      "roles": ["Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H02",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Táctico": "rango", "Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "Q07",
-      "dimension": "DIM-02",
-      "text": "tercera pregunta de DIM-02 — REVERSE SCORED",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": true,
-      "hypothesis_tested": "H02",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango reverse", "Táctico": "rango reverse", "Operativo": "rango reverse"}},
-        "signal_logic": "lógica reverse DIM-02"
-      }},
-      "rationale": "control de sesgo DIM-02"
-    }},
-    {{
-      "id": "Q08",
-      "dimension": "DIM-02",
-      "text": "cuarta pregunta de DIM-02 — perspectiva exclusiva Operativo",
-      "type": "likert_5",
-      "roles": ["Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H02",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Operativo": "1-2 (perspectiva exclusiva de quien ejecuta este aspecto)"}},
-        "signal_logic": "solo Operativo responde porque es el único con acceso directo a esta información"
-      }},
-      "rationale": "perspectiva operativa exclusiva — captura información que otros roles no tienen"
-    }},
-    {{
-      "id": "Q09",
-      "dimension": "DIM-03",
-      "text": "primera pregunta de DIM-03",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H03",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango", "Táctico": "rango", "Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "Q10",
-      "dimension": "DIM-03",
-      "text": "segunda pregunta de DIM-03",
-      "type": "likert_5",
-      "roles": ["Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H03",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Táctico": "rango", "Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "Q11",
-      "dimension": "DIM-03",
-      "text": "tercera pregunta de DIM-03 — REVERSE SCORED",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": true,
-      "hypothesis_tested": "H03",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango reverse", "Táctico": "rango reverse", "Operativo": "rango reverse"}},
-        "signal_logic": "lógica reverse DIM-03"
-      }},
-      "rationale": "control de sesgo DIM-03"
-    }},
-    {{
-      "id": "Q12",
-      "dimension": "DIM-03",
-      "text": "cuarta pregunta de DIM-03",
-      "type": "likert_5",
-      "roles": ["Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H03",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "perspectiva operativa H03"
-    }},
-    {{
-      "id": "Q13",
-      "dimension": "DIM-04",
-      "text": "primera pregunta de DIM-04",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H04",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango", "Táctico": "rango", "Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "Q14",
-      "dimension": "DIM-04",
-      "text": "segunda pregunta de DIM-04 — REVERSE SCORED",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico"],
-      "reverse_scored": true,
-      "hypothesis_tested": "H04",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango reverse", "Táctico": "rango reverse"}},
-        "signal_logic": "lógica reverse DIM-04"
-      }},
-      "rationale": "control de sesgo DIM-04"
-    }},
-    {{
-      "id": "Q15",
-      "dimension": "DIM-04",
-      "text": "tercera pregunta de DIM-04",
-      "type": "likert_5",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H04",
-      "expected_direction": {{
-        "if_hypothesis_true": {{"Estratégico": "rango", "Táctico": "rango", "Operativo": "rango"}},
-        "signal_logic": "lógica"
-      }},
-      "rationale": "justificación"
-    }},
-    {{
-      "id": "QA01",
-      "dimension": "DIM-01",
-      "text": "Describe un ejemplo concreto de un problema reciente en {subprocess}. ¿Qué ocurrió y cuál fue el impacto en tu trabajo?",
-      "type": "open_text",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H01",
-      "expected_direction": {{
-        "if_hypothesis_true": {{
-          "Estratégico": "describirá problemas sistémicos o de recursos — lenguaje abstracto",
-          "Táctico": "describirá problemas de coordinación o herramientas — lenguaje de gestión",
-          "Operativo": "describirá problemas concretos del día a día con ejemplos específicos — lenguaje de ejecución"
-        }},
-        "signal_logic": "el lenguaje y nivel de detalle revelan qué tan cerca está cada rol del problema real — G11b analiza esto"
-      }},
-      "rationale": "triangulación cualitativa: el tipo de respuesta confirma o refuta H01 desde el lenguaje, no solo desde el score"
-    }},
-    {{
-      "id": "QA02",
-      "dimension": "DIM-02",
-      "text": "¿Qué cambio específico en {subprocess} tendría mayor impacto positivo en tu trabajo diario?",
-      "type": "open_text",
-      "roles": ["Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H02",
-      "expected_direction": {{
-        "if_hypothesis_true": {{
-          "Táctico": "mencionará herramientas, procesos o coordinación entre áreas",
-          "Operativo": "mencionará problemas concretos de ejecución que la dirección no ve"
-        }},
-        "signal_logic": "si H02 es verdadera, las respuestas revelarán el problema específico que el scoring cuantitativo no captura"
-      }},
-      "rationale": "captura la brecha entre lo que se necesita y lo que existe — si H02 es verdadera, las respuestas serán consistentes con el síntoma"
-    }},
-    {{
-      "id": "QA03",
-      "dimension": "DIM-04",
-      "text": "¿Qué información o herramientas necesitas para hacer mejor tu trabajo en {subprocess}?",
-      "type": "open_text",
-      "roles": ["Estratégico", "Táctico", "Operativo"],
-      "reverse_scored": false,
-      "hypothesis_tested": "H04",
-      "expected_direction": {{
-        "if_hypothesis_true": {{
-          "Estratégico": "mencionará datos o visibilidad estratégica que no tiene",
-          "Táctico": "mencionará integración de sistemas o procesos entre áreas",
-          "Operativo": "mencionará herramientas básicas o información en tiempo real"
-        }},
-        "signal_logic": "si H04 es verdadera, cada rol identificará una brecha diferente según su nivel — si todos piden lo mismo, H04 puede ser falsa"
-      }},
-      "rationale": "identifica brechas de capacidad por nivel jerárquico — la diversidad de respuestas confirma o refuta H04"
-    }}
+    ...
   ]
 }}
-
-IMPORTANTE:
-- Reemplaza TODOS los textos de ejemplo con preguntas REALES sobre "{subprocess}" en "{domain}"
-- Usa las "expected_signals" de G05 para definir el "expected_direction" de cada pregunta
-- Las preguntas deben ser comprensibles para empleados sin conocimiento técnico
-- El "signal_logic" debe explicar POR QUÉ esa pregunta diferencia roles — no solo que lo hace
-- El número de preguntas puede variar entre 13-16 Likert según la complejidad de las hipótesis
 """
 
 G09B_RAMIFICACION = """

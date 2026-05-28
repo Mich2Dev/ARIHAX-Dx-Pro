@@ -7,6 +7,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.routers import auth, diagnostics, documents, ledger, reviews, survey, ws, users, dxpro, pro
 
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("api")
+
 app = FastAPI(
     title="ARHIAX Dx Pipeline API",
     version="1.0.0",

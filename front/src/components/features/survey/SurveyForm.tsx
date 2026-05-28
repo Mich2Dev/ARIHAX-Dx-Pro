@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Spinner } from "@/components/ui/Spinner";
-import { CheckCircle } from "lucide-react";
+import { CheckCircle, ShieldCheck, Cpu, Loader2, Check, ChevronRight } from "lucide-react";
 
 interface Question {
   id: string;
@@ -107,26 +107,50 @@ export function SurveyForm({ token }: { token: string }) {
     retry: false,
   });
 
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const ROLE_LABELS: Record<string, string> = {
+    executive:   "Estrat\u00e9gico",
+    operations:  "Operativo",
+    technology:  "T\u00e1ctico",
+    // pass-through for already-Spanish roles
+    "Estrat\u00e9gico": "Estrat\u00e9gico",
+    "T\u00e1ctico":    "T\u00e1ctico",
+    "Operativo":    "Operativo",
+  };
+
+  const normalizeRole = (r: string) => ROLE_LABELS[r] ?? r;
+
   const submitMutation = useMutation({
     mutationFn: (payload: any) =>
       api.post(`/survey/${token}/submit`, payload).then((r) => r.data),
-    onSuccess: () => setStep("completed"),
+    onSuccess: () => { setSubmitError(null); setStep("completed"); },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail ?? err?.message ?? "Error al enviar. Intenta de nuevo.";
+      setSubmitError(String(detail));
+    },
   });
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <Spinner className="w-8 h-8" />
+      <div className="min-h-screen flex items-center justify-center bg-[#f4f1ea]">
+        <Loader2 className="w-8 h-8 text-[#171717] animate-spin" />
       </div>
     );
   }
 
   if (error || !survey) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8 max-w-md text-center">
-          <h1 className="text-xl font-bold text-gray-900 mb-2">Encuesta no encontrada</h1>
-          <p className="text-sm text-gray-500">Esta encuesta no existe o ha sido cerrada.</p>
+      <div className="min-h-screen bg-[#f4f1ea] p-4 flex items-center justify-center">
+        <div className="bg-white border border-[#171717]/10 shadow-sm max-w-2xl w-full overflow-hidden">
+          <div className="p-12 text-center">
+            <h1 className="text-2xl font-serif text-[#171717] mb-4" style={{ fontFamily: "Cormorant Garamond, serif" }}>
+              Encuesta no encontrada
+            </h1>
+            <p className="text-sm text-[#706f69] font-mono" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+              Esta encuesta no existe o ha sido cerrada por el consultor.
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -145,63 +169,93 @@ export function SurveyForm({ token }: { token: string }) {
   // ── Step 1: Role Selection ────────────────────────────────────────────────
   if (step === "role") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-brand-50 to-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-lg p-8 max-w-lg w-full">
-          <div className="text-center mb-6">
-            <h1 className="text-2xl font-bold text-gray-900 mb-2">Diagnóstico Organizacional</h1>
-            <p className="text-lg font-semibold text-brand-600">{survey.organization_name}</p>
-          </div>
+      <div className="min-h-screen flex items-center justify-center bg-[#f4f1ea] p-4">
+        <div className="bg-white border border-[#171717]/12 shadow-sm overflow-hidden max-w-xl w-full">
+          {/* Governance Banner */}
+          {survey.is_pro && (
+            <div className="bg-[#171717] px-6 py-2.5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu size={12} className="text-[#f4f1ea]/60" />
+                <span className="text-[10px] font-medium text-[#f4f1ea]/80 tracking-[0.1em] uppercase font-mono" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+                  Certificado de Gobernanza G09c
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 bg-[#56624b] px-2 py-0.5">
+                <ShieldCheck size={10} className="text-[#f4f1ea]" />
+                <span className="text-[9px] font-bold text-[#f4f1ea] font-mono" style={{ fontFamily: "IBM Plex Mono, monospace" }}>TRUSTED</span>
+              </div>
+            </div>
+          )}
 
-          <div className="bg-gray-50 rounded-xl p-4 mb-6">
-            <p className="text-sm text-gray-700 leading-relaxed">
-              Estamos realizando un diagnóstico para mejorar nuestros procesos.
-              Tus respuestas son <strong>anónimas y confidenciales</strong>.
-            </p>
-            <p className="text-xs text-gray-500 mt-2">
-              Tiempo estimado: {survey.estimated_minutes} minutos
-            </p>
-          </div>
+          <div className="p-10">
+            <div className="text-center mb-10">
+              <p className="text-[11px] font-medium text-[#56624b] tracking-[0.2em] uppercase font-mono mb-2" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+                § Diagnóstico Organizacional
+              </p>
+              <h1 className="text-4xl font-medium text-[#171717] leading-tight mb-3" style={{ fontFamily: "Cormorant Garamond, serif" }}>
+                {survey.organization_name}
+              </h1>
+              <div className="h-px w-12 bg-[#171717]/20 mx-auto"></div>
+            </div>
 
-          <div className="space-y-3 mb-6">
-            <p className="text-sm font-semibold text-gray-700 mb-2">Selecciona tu rol:</p>
-            {["Estratégico", "Táctico", "Operativo"].map((r) => (
-              <button
-                key={r}
-                onClick={() => setRole(r)}
-                className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
-                  role === r
-                    ? "border-brand-500 bg-brand-50"
-                    : "border-gray-200 hover:border-brand-300 bg-white"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                    role === r ? "border-brand-500 bg-brand-500" : "border-gray-300"
-                  }`}>
-                    {role === r && <div className="w-2 h-2 rounded-full bg-white" />}
-                  </div>
-                  <div>
-                    <p className="font-semibold text-gray-900">{r}</p>
-                    <p className="text-xs text-gray-500">
-                      {r === "Estratégico" && "Director, C-suite, Gerente General"}
-                      {r === "Táctico" && "Gerente, Coordinador, Jefe de área"}
-                      {r === "Operativo" && "Analista, Operador, Técnico"}
-                    </p>
-                  </div>
+            <div className="bg-[#f4f1ea]/50 border border-[#171717]/5 p-6 mb-8">
+              <p className="text-[13px] text-[#171717] leading-relaxed mb-4">
+                Estamos realizando un diagnóstico profundo de madurez organizacional. 
+                Sus respuestas son tratadas mediante un ciclo de anonimización gobernada y serán procesadas por modelos de síntesis bayesiana.
+              </p>
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono text-[#706f69]" style={{ fontFamily: "IBM Plex Mono, monospace" }}>TIEMPO:</span>
+                  <span className="text-[11px] font-mono text-[#171717] font-bold" style={{ fontFamily: "IBM Plex Mono, monospace" }}>{survey.estimated_minutes} MIN</span>
                 </div>
-              </button>
-            ))}
-          </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono text-[#706f69]" style={{ fontFamily: "IBM Plex Mono, monospace" }}>PRIVACIDAD:</span>
+                  <span className="text-[11px] font-mono text-[#56624b] font-bold" style={{ fontFamily: "IBM Plex Mono, monospace" }}>ANÓNIMO</span>
+                </div>
+              </div>
+            </div>
 
-          <button
-            onClick={() => setStep("questions")}
-            disabled={!role}
-            className="w-full bg-brand-500 hover:bg-brand-600 disabled:bg-gray-300 text-white font-semibold py-3 rounded-xl transition-colors"
-          >
-            {role
-              ? `Comenzar (${getQuestionsForRole(allQuestions, survey.branching, role).length} preguntas)`
-              : "Selecciona un rol para continuar"}
-          </button>
+            <div className="space-y-2 mb-10">
+              <p className="text-[11px] font-bold text-[#171717] uppercase tracking-wider mb-4 font-mono" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+                Seleccione su perspectiva:
+              </p>
+              {survey.available_roles.map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setRole(r)}
+                  className={`w-full text-left p-5 transition-all border ${
+                    role === r
+                      ? "border-[#171717] bg-[#171717]/5"
+                      : "border-[#171717]/10 hover:border-[#171717]/30 bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className={`text-sm font-bold ${role === r ? "text-[#171717]" : "text-[#706f69]"}`}>{r.toUpperCase()}</p>
+                      <p className="text-[11px] text-[#706f69] mt-1 italic">
+                        {r === "Estratégico" && "Perspectiva de alta dirección y gobernanza"}
+                        {r === "Táctico" && "Perspectiva de gestión y coordinación"}
+                        {r === "Operativo" && "Perspectiva de ejecución y procesos"}
+                        {!["Estratégico", "Táctico", "Operativo"].includes(r) && "Perspectiva específica definida para este caso"}
+                      </p>
+                    </div>
+                    <div className={`w-4 h-4 border ${role === r ? "bg-[#171717] border-[#171717]" : "border-[#171717]/20"}`}>
+                      {role === r && <Check size={12} className="text-white" />}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => setStep("questions")}
+              disabled={!role}
+              className="w-full bg-[#171717] text-[#f4f1ea] py-4 text-xs font-bold tracking-[0.2em] uppercase font-mono disabled:opacity-30 disabled:cursor-not-allowed transition-all hover:bg-[#222522]"
+              style={{ fontFamily: "IBM Plex Mono, monospace" }}
+            >
+              {role ? "Iniciar Diagnóstico" : "Seleccione su rol"}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -211,14 +265,14 @@ export function SurveyForm({ token }: { token: string }) {
   if (step === "questions") {
     if (questionsForRole.length === 0) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8 max-w-md text-center">
-            <h1 className="text-xl font-bold text-gray-900 mb-2">Sin preguntas disponibles</h1>
-            <p className="text-sm text-gray-500 mb-4">
-              No hay preguntas para el rol <strong>{role}</strong>.
+        <div className="min-h-screen flex items-center justify-center bg-[#f4f1ea] p-4">
+          <div className="bg-white border border-[#171717]/12 shadow-sm p-12 max-w-md text-center">
+            <h1 className="text-xl font-serif text-[#171717] mb-4" style={{ fontFamily: "Cormorant Garamond, serif" }}>Sin preguntas disponibles</h1>
+            <p className="text-sm text-[#706f69] mb-8">
+              No hay ítems configurados para el rol seleccionado.
             </p>
-            <button onClick={() => setStep("role")} className="text-brand-500 hover:underline text-sm">
-              ← Volver
+            <button onClick={() => setStep("role")} className="text-[11px] font-mono text-[#56624b] uppercase tracking-wider font-bold">
+              ← Volver al inicio
             </button>
           </div>
         </div>
@@ -227,14 +281,19 @@ export function SurveyForm({ token }: { token: string }) {
 
     if (!currentQuestion) {
       submitMutation.mutate({ role, answers, open_answers: openAnswers });
-      return <div className="min-h-screen flex items-center justify-center bg-gray-50"><Spinner className="w-8 h-8" /></div>;
+      return <div className="min-h-screen flex items-center justify-center bg-[#f4f1ea]"><Loader2 className="w-8 h-8 text-[#171717] animate-spin" /></div>;
     }
 
     const handleNext = () => {
       if (currentQ < questionsForRole.length - 1) {
         setCurrentQ(currentQ + 1);
       } else {
-        submitMutation.mutate({ role, answers, open_answers: openAnswers });
+        setSubmitError(null);
+        submitMutation.mutate({
+          role: normalizeRole(role),
+          answers,
+          open_answers: openAnswers,
+        });
       }
     };
 
@@ -243,83 +302,100 @@ export function SurveyForm({ token }: { token: string }) {
       : answers[currentQuestion.id] !== undefined;
 
     return (
-      <div className="min-h-screen bg-gray-50 py-8 px-4">
-        <div className="max-w-2xl mx-auto">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-4">
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-sm font-semibold text-gray-700">
-                Pregunta {currentQ + 1} de {questionsForRole.length}
+      <div className="min-h-screen bg-[#f4f1ea] py-12 px-4 flex flex-col items-center">
+        <div className="max-w-2xl w-full">
+          {/* Header Progress */}
+          <div className="mb-8 flex items-end justify-between border-b border-[#171717]/10 pb-4">
+            <div>
+              <p className="text-[10px] font-mono text-[#56624b] tracking-[0.2em] uppercase font-bold mb-1" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+                ITEM {currentQ + 1} / {questionsForRole.length}
               </p>
-              <p className="text-xs text-gray-500">{Math.round(progress)}%</p>
+              <h3 className="text-sm font-bold text-[#171717] uppercase tracking-wider font-mono" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+                {currentQuestion.dimension}
+              </h3>
             </div>
-            <div className="w-full bg-gray-200 rounded-full h-2">
-              <div className="bg-brand-500 h-2 rounded-full transition-all" style={{ width: `${progress}%` }} />
-            </div>
+            <p className="text-[11px] font-mono text-[#706f69]" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+              PROGRESO: {Math.round(progress)}%
+            </p>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-8">
-            <p className="text-xs font-semibold text-brand-600 mb-2">{currentQuestion.dimension}</p>
-            <h2 className="text-lg font-semibold text-gray-900 mb-6">{currentQuestion.text}</h2>
+          <div className="bg-white border border-[#171717]/12 p-12 shadow-sm mb-6 min-h-[400px] flex flex-col">
+            <div className="flex-1">
+              <h2 className="text-3xl font-medium text-[#171717] leading-tight mb-12" style={{ fontFamily: "Cormorant Garamond, serif" }}>
+                {currentQuestion.text}
+              </h2>
 
-            {currentQuestion.type === "likert_5" && (
-              <div className="space-y-3">
-                {[
-                  { value: 1, label: "Nunca / Totalmente en desacuerdo" },
-                  { value: 2, label: "Rara vez / En desacuerdo" },
-                  { value: 3, label: "A veces / Neutral" },
-                  { value: 4, label: "Frecuentemente / De acuerdo" },
-                  { value: 5, label: "Siempre / Totalmente de acuerdo" },
-                ].map((option) => (
-                  <button
-                    key={option.value}
-                    onClick={() => setAnswers({ ...answers, [currentQuestion.id]: option.value })}
-                    className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
-                      answers[currentQuestion.id] === option.value
-                        ? "border-brand-500 bg-brand-50"
-                        : "border-gray-200 hover:border-brand-300"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+              {currentQuestion.type === "likert_5" && (
+                <div className="space-y-2">
+                  {[
+                    { value: 1, label: "Totalmente en desacuerdo" },
+                    { value: 2, label: "En desacuerdo" },
+                    { value: 3, label: "Neutral / No sabe" },
+                    { value: 4, label: "De acuerdo" },
+                    { value: 5, label: "Totalmente de acuerdo" },
+                  ].map((option) => (
+                    <button
+                      key={option.value}
+                      onClick={() => setAnswers({ ...answers, [currentQuestion.id]: option.value })}
+                      className={`w-full text-left p-5 border transition-all ${
                         answers[currentQuestion.id] === option.value
-                          ? "border-brand-500 bg-brand-500" : "border-gray-300"
-                      }`}>
-                        {answers[currentQuestion.id] === option.value && (
-                          <div className="w-2 h-2 rounded-full bg-white" />
-                        )}
+                          ? "border-[#171717] bg-[#171717]/5"
+                          : "border-[#171717]/10 hover:border-[#171717]/30"
+                      }`}
+                    >
+                      <div className="flex items-center gap-4">
+                        <div className={`w-8 h-8 border flex items-center justify-center text-[11px] font-bold font-mono transition-all ${
+                          answers[currentQuestion.id] === option.value
+                            ? "bg-[#171717] text-white border-[#171717]" : "border-[#171717]/20 text-[#706f69]"
+                        }`} style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+                          {option.value}
+                        </div>
+                        <span className="text-sm font-medium text-[#171717]">{option.label}</span>
                       </div>
-                      <span className="font-medium text-gray-700">{option.value}. {option.label}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-            {currentQuestion.type === "open_text" && (
-              <textarea
-                value={openAnswers[currentQuestion.id] || ""}
-                onChange={(e) => setOpenAnswers({ ...openAnswers, [currentQuestion.id]: e.target.value })}
-                placeholder="Escribe tu respuesta aquí..."
-                className="w-full h-32 p-4 border-2 border-gray-200 rounded-xl focus:border-brand-500 focus:outline-none resize-none"
-              />
-            )}
+              {currentQuestion.type === "open_text" && (
+                <textarea
+                  value={openAnswers[currentQuestion.id] || ""}
+                  onChange={(e) => setOpenAnswers({ ...openAnswers, [currentQuestion.id]: e.target.value })}
+                  placeholder="Por favor, detalle su respuesta..."
+                  className="w-full h-48 p-6 border border-[#171717]/10 bg-[#f4f1ea]/30 focus:border-[#171717]/30 focus:outline-none resize-none text-sm leading-relaxed"
+                />
+              )}
+            </div>
 
-            <div className="flex gap-3 mt-8">
+            <div className="flex gap-4 mt-12 pt-8 border-t border-[#171717]/5 flex-col">
+              {submitError && (
+                <div className="p-3 border-l-2 border-[#8b3a3a] bg-[#8b3a3a]/5 text-[12px] text-[#8b3a3a]">
+                  {submitError}
+                </div>
+              )}
+              <div className="flex gap-4">
               <button
                 onClick={() => currentQ > 0 ? setCurrentQ(currentQ - 1) : setStep("role")}
-                className="px-6 py-3 border-2 border-gray-200 rounded-xl font-semibold text-gray-700 hover:border-gray-300 transition-colors"
+                className="px-8 py-4 border border-[#171717]/20 text-[11px] font-bold text-[#706f69] uppercase tracking-widest font-mono hover:border-[#171717] hover:text-[#171717] transition-all"
+                style={{ fontFamily: "IBM Plex Mono, monospace" }}
               >
-                ← Anterior
+                Anterior
               </button>
               <button
                 onClick={handleNext}
                 disabled={!isAnswered || submitMutation.isPending}
-                className="flex-1 bg-brand-500 hover:bg-brand-600 disabled:bg-gray-300 text-white font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2"
+                className="flex-1 bg-[#171717] text-[#f4f1ea] py-4 text-[11px] font-bold tracking-[0.2em] uppercase font-mono disabled:opacity-20 transition-all hover:bg-[#222522] flex items-center justify-center gap-3"
+                style={{ fontFamily: "IBM Plex Mono, monospace" }}
               >
                 {submitMutation.isPending ? (
-                  <><Spinner className="w-4 h-4 border-white border-t-brand-200" />Enviando...</>
-                ) : currentQ === questionsForRole.length - 1 ? "Enviar Respuestas ✓" : "Siguiente →"}
+                  "Procesando..."
+                ) : currentQ === questionsForRole.length - 1 ? (
+                  "Finalizar y Enviar"
+                ) : (
+                  "Siguiente \u00cdtem \u2192"
+                )}
               </button>
+              </div>
             </div>
           </div>
         </div>
@@ -329,16 +405,22 @@ export function SurveyForm({ token }: { token: string }) {
 
   // ── Step 3: Completed ──────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-green-50 to-gray-50 p-4">
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-lg p-8 max-w-md text-center">
-        <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <CheckCircle size={32} className="text-green-600" />
+    <div className="min-h-screen flex items-center justify-center bg-[#f4f1ea] p-4">
+      <div className="bg-white border border-[#171717]/12 shadow-sm p-16 max-w-xl w-full text-center">
+        <div className="w-16 h-16 border border-[#56624b] flex items-center justify-center mx-auto mb-8">
+          <Check size={32} className="text-[#56624b]" />
         </div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-2">¡Encuesta Completada!</h1>
-        <p className="text-sm text-gray-600 leading-relaxed mb-6">
-          Gracias por tu participación. Tus respuestas ayudarán a mejorar nuestros procesos.
+        <h1 className="text-4xl font-medium text-[#171717] mb-6" style={{ fontFamily: "Cormorant Garamond, serif" }}>
+          Diagnóstico Finalizado
+        </h1>
+        <div className="h-px w-12 bg-[#171717]/20 mx-auto mb-8"></div>
+        <p className="text-sm text-[#706f69] leading-relaxed mb-10">
+          Su contribución ha sido integrada exitosamente en el ciclo de diagnóstico. 
+          Los datos han sido anonimizados según el protocolo de gobernanza activa.
         </p>
-        <p className="text-xs text-gray-400">Tus respuestas han sido guardadas de forma anónima.</p>
+        <p className="text-[10px] text-[#706f69] font-mono uppercase tracking-[0.2em]" style={{ fontFamily: "IBM Plex Mono, monospace" }}>
+          Puede cerrar esta ventana de forma segura.
+        </p>
       </div>
     </div>
   );

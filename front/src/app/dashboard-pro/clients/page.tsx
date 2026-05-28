@@ -139,7 +139,7 @@ export default function ProClientsPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => router.push(`/dashboard-pro/new`)}
+                  onClick={() => router.push(`/dashboard-pro/new?clone_from=${selectedCases[0].id}`)}
                   style={{
                     display: "flex", alignItems: "center", gap: "6px", height: "34px",
                     padding: "0 12px", background: "#171717", color: "#f4f1ea",
@@ -147,7 +147,7 @@ export default function ProClientsPage() {
                     border: "none", cursor: "pointer",
                   }}
                 >
-                  <Plus size={11} /> Nuevo caso
+                  <Plus size={11} /> Nuevo diagnóstico
                 </button>
               </div>
 

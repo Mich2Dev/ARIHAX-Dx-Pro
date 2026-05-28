@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { apiPro } from "@/lib/api-pro";
 import { Spinner } from "@/components/ui/Spinner";
 import {
   ChevronDown, ChevronUp, CheckCircle, XCircle,
@@ -11,14 +12,14 @@ import {
 
 // ── Color helpers ─────────────────────────────────────────────────────────────
 const ROLE_COLORS: Record<string, string> = {
-  "Estratégico": "text-indigo-600 bg-indigo-50 border-indigo-200",
-  "Táctico":     "text-sky-600 bg-sky-50 border-sky-200",
-  "Operativo":   "text-emerald-600 bg-emerald-50 border-emerald-200",
+  "Estratégico": "text-[#56624b] bg-[#56624b]/10 border-[#56624b]/20",
+  "Táctico":     "text-[#243c4f] bg-[#243c4f]/10 border-[#243c4f]/20",
+  "Operativo":   "text-[#9b6d4d] bg-[#9b6d4d]/10 border-[#9b6d4d]/20",
 };
 const ROLE_BAR: Record<string, string> = {
-  "Estratégico": "bg-indigo-500",
-  "Táctico":     "bg-sky-500",
-  "Operativo":   "bg-emerald-500",
+  "Estratégico": "bg-[#56624b]",
+  "Táctico":     "bg-[#243c4f]",
+  "Operativo":   "bg-[#9b6d4d]",
 };
 
 function scoreColor(score: number) {
@@ -268,16 +269,17 @@ function DimensionCard({ dim }: { dim: any }) {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export function SurveyAuditPanel({ surveyToken }: { surveyToken: string }) {
+export function SurveyAuditPanel({ surveyToken, isPro }: { surveyToken: string, isPro?: boolean }) {
   const [tab, setTab] = useState<"instrument" | "questions" | "responses" | "methodology">("instrument");
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["survey-audit", surveyToken],
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["survey-audit", surveyToken, isPro],
     queryFn: () => api.get(`/survey/${surveyToken}/audit`).then(r => r.data),
     enabled: !!surveyToken,
   });
 
   if (isLoading) return <div className="flex justify-center py-12"><Spinner /></div>;
+  if (error) return <div className="p-4 bg-red-50 text-red-600 text-xs font-mono">Error loading audit: {(error as any).message}</div>;
   if (!data) return null;
 
   const tabs = [
@@ -291,13 +293,13 @@ export function SurveyAuditPanel({ surveyToken }: { surveyToken: string }) {
   const openQuestions   = data.questions?.filter((q: any) => q.type === "open_text") ?? [];
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+    <div className="bg-[#f4f1ea]/90 border border-[#171717]/10 overflow-hidden">
       {/* Header */}
-      <div className="px-5 py-4 border-b border-gray-100">
+      <div className="px-5 py-4 border-b border-[#171717]/10">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="font-bold text-gray-900">Auditoría del Instrumento Multi-Rater</h3>
-            <p className="text-xs text-gray-500 mt-0.5">
+            <h3 className="font-serif text-xl font-medium text-[#171717]">Auditoría del Instrumento Multi-Rater</h3>
+            <p className="text-[11px] font-mono text-[#706f69] mt-0.5">
               {data.instrument_name} · {data.total_responses} respuestas
             </p>
           </div>
@@ -312,15 +314,15 @@ export function SurveyAuditPanel({ surveyToken }: { surveyToken: string }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-gray-100">
+      <div className="flex border-b border-[#171717]/10 bg-[#171717]/5">
         {tabs.map(t => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-3 text-xs font-semibold transition-all ${
+            className={`flex-1 flex items-center justify-center gap-1.5 py-3 text-[11px] font-mono transition-all ${
               tab === t.id
-                ? "text-brand-600 border-b-2 border-brand-500 bg-brand-50/50"
-                : "text-gray-400 hover:text-gray-600"
+                ? "text-[#171717] font-semibold border-b-2 border-[#171717] bg-transparent"
+                : "text-[#706f69] hover:text-[#171717] hover:bg-[#171717]/5"
             }`}
           >
             <t.icon size={13} />

@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from api.db import get_db
 from api.models import Diagnostic, SurveyResponse, SurveySession
+from api.models.pro import ProCase, ProSurveySession, ProSurveyResponse
 
 router = APIRouter(prefix="/survey", tags=["survey"])
 
@@ -27,6 +28,9 @@ class SurveyInfoOut(BaseModel):
     branching: dict | None
     estimated_minutes: int
     status: str
+    is_pro: bool = False
+    trace_id: str | None = None
+    available_roles: list[str] = ["Estratégico", "Táctico", "Operativo"]
 
 
 class SurveySubmitIn(BaseModel):
@@ -49,6 +53,17 @@ async def get_survey(token: str, db: AsyncSession = Depends(get_db)) -> SurveyIn
         .where(SurveySession.token == token)
     )
     session = result.scalar_one_or_none()
+    is_pro = False
+
+    if not session:
+        # Check Pro sessions
+        res_pro = await db.execute(
+            select(ProSurveySession)
+            .options(selectinload(ProSurveySession.responses))
+            .where(ProSurveySession.token == token)
+        )
+        session = res_pro.scalar_one_or_none()
+        is_pro = True
 
     if not session:
         raise HTTPException(status_code=404, detail="Survey not found")
@@ -56,28 +71,40 @@ async def get_survey(token: str, db: AsyncSession = Depends(get_db)) -> SurveyIn
     if session.status == "closed":
         raise HTTPException(status_code=410, detail="Survey is closed")
 
-    # Get diagnostic info
-    diagnostic = await db.get(Diagnostic, session.diagnostic_id)
-    if not diagnostic:
-        raise HTTPException(status_code=404, detail="Diagnostic not found")
+    org_name = "Organización"
+    trace_id = None
+    if is_pro:
+        case = await db.get(ProCase, session.case_id)
+        org_name = case.client_name if case else "Organización"
+        trace_id = case.trace_id if case else None
+    else:
+        diagnostic = await db.get(Diagnostic, session.diagnostic_id)
+        org_name = diagnostic.organization_name if diagnostic else "Organización"
 
     # Extract estimated minutes from branching
     estimated_minutes = 15  # default
-    if session.branching and "role_tracks" in session.branching:
-        # Average of all roles
+    branch_data = session.branching if hasattr(session, "branching") else None
+    if branch_data and "role_tracks" in branch_data:
         times = [
             track.get("estimated_minutes", 15)
-            for track in session.branching["role_tracks"].values()
+            for track in branch_data["role_tracks"].values()
         ]
         estimated_minutes = int(sum(times) / len(times)) if times else 15
 
+    available_roles = ["Estratégico", "Táctico", "Operativo"]
+    if hasattr(session, "roles") and session.roles:
+        available_roles = session.roles
+
     return SurveyInfoOut(
-        organization_name=diagnostic.organization_name,
+        organization_name=org_name,
         instrument_name=session.questions.get("instrument_name", "Encuesta Multi-Rater"),
         questions=session.questions,
-        branching=session.branching,
+        branching=branch_data,
         estimated_minutes=estimated_minutes,
         status=session.status,
+        is_pro=is_pro,
+        trace_id=trace_id,
+        available_roles=available_roles,
     )
 
 
@@ -97,6 +124,14 @@ async def submit_response(
         select(SurveySession).where(SurveySession.token == token)
     )
     session = result.scalar_one_or_none()
+    is_pro = False
+
+    if not session:
+        res_pro = await db.execute(
+            select(ProSurveySession).where(ProSurveySession.token == token)
+        )
+        session = res_pro.scalar_one_or_none()
+        is_pro = True
 
     if not session:
         raise HTTPException(status_code=404, detail="Survey not found")
@@ -104,25 +139,53 @@ async def submit_response(
     if session.status != "open":
         raise HTTPException(status_code=410, detail="Survey is closed")
 
-    # Validate role
-    if body.role not in ["Estratégico", "Táctico", "Operativo"]:
-        raise HTTPException(status_code=400, detail="Invalid role")
+    # Normalize Pro role IDs (english → spanish) for the standard validator
+    _ROLE_MAP = {
+        "executive":  "Estratégico",
+        "operations": "Operativo",
+        "technology": "Táctico",
+        "management": "Táctico",
+    }
+    submitted_role = _ROLE_MAP.get(body.role.lower(), body.role)
+
+    # Validate role — accept spanish labels OR any role in the session's configured list
+    valid_standard_roles = ["Estratégico", "Táctico", "Operativo"]
+    session_roles = list(session.roles or []) if is_pro else []
+    all_valid = valid_standard_roles + session_roles + list(_ROLE_MAP.keys())
+
+    if submitted_role not in all_valid and body.role not in all_valid:
+        raise HTTPException(status_code=400, detail=f"Invalid role: {body.role!r}")
+
+    # Use the normalized role for storage
+    body = body.model_copy(update={"role": submitted_role})
+
 
     # Generate anonymous hash
     respondent_hash = hashlib.sha256(
         f"{session.id}:{uuid.uuid4()}:{datetime.now(timezone.utc).isoformat()}".encode()
     ).hexdigest()
 
-    # Create response
-    survey_response = SurveyResponse(
-        session_id=session.id,
-        respondent_hash=respondent_hash,
-        role=body.role,
-        answers=body.answers,
-        open_answers=body.open_answers or {},
-        completed=True,
-        submitted_at=datetime.now(timezone.utc),
-    )
+    # Create response using appropriate model
+    if is_pro:
+        survey_response = ProSurveyResponse(
+            session_id=session.id,
+            respondent_hash=respondent_hash,
+            role=body.role,
+            answers=body.answers,
+            open_answers=body.open_answers or {},
+            completed=True,
+            submitted_at=datetime.now(timezone.utc),
+        )
+    else:
+        survey_response = SurveyResponse(
+            session_id=session.id,
+            respondent_hash=respondent_hash,
+            role=body.role,
+            answers=body.answers,
+            open_answers=body.open_answers or {},
+            completed=True,
+            submitted_at=datetime.now(timezone.utc),
+        )
     db.add(survey_response)
 
     # Increment counter
@@ -142,7 +205,7 @@ async def submit_response(
         "success": True,
         "message": "Respuesta guardada exitosamente",
         "responses_count": session.responses_count,
-        "target_responses": session.target_responses,
+        "target_responses": getattr(session, "target_responses", session.responses_count),
     }
 
 
@@ -150,24 +213,51 @@ async def submit_response(
 async def get_survey_status(token: str, db: AsyncSession = Depends(get_db)) -> dict:
     """
     Public endpoint — returns survey response count + live partial scores.
-    Used by the consultant dashboard.
+    Supports both Standard (SurveySession) and Pro (ProSurveySession).
     """
     result = await db.execute(
         select(SurveySession).where(SurveySession.token == token)
     )
     session = result.scalar_one_or_none()
+    is_pro = False
+
+    if not session:
+        res_pro = await db.execute(
+            select(ProSurveySession)
+            .options(selectinload(ProSurveySession.responses))
+            .where(ProSurveySession.token == token)
+        )
+        session = res_pro.scalar_one_or_none()
+        is_pro = True
 
     if not session:
         raise HTTPException(status_code=404, detail="Survey not found")
 
-    # Count by role
+    # For Pro sessions: return simplified status
+    if is_pro:
+        by_role: dict[str, int] = {}
+        for r in (session.responses or []):
+            by_role[r.role] = by_role.get(r.role, 0) + 1
+        return {
+            "status": session.status,
+            "responses_count": session.responses_count,
+            "min_responses": session.min_responses,
+            "target_responses": session.min_responses,
+            "by_role": by_role,
+            "ready_to_run": session.responses_count >= session.min_responses,
+            "is_pro": True,
+            "created_at": session.created_at.isoformat() if session.created_at else None,
+            "closed_at": session.closed_at.isoformat() if session.closed_at else None,
+        }
+
+    # Standard: full live scoring
     responses_result = await db.execute(
         select(SurveyResponse)
         .where(SurveyResponse.session_id == session.id)
     )
     responses = responses_result.scalars().all()
 
-    by_role: dict[str, int] = {}
+    by_role = {}
     for r in responses:
         by_role[r.role] = by_role.get(r.role, 0) + 1
 
@@ -181,6 +271,7 @@ async def get_survey_status(token: str, db: AsyncSession = Depends(get_db)) -> d
         "target_responses": session.target_responses,
         "by_role": by_role,
         "live_scores": live_scores,
+        "is_pro": False,
         "created_at": session.created_at.isoformat() if session.created_at else None,
         "closed_at": session.closed_at.isoformat() if session.closed_at else None,
     }
@@ -288,20 +379,42 @@ async def get_survey_audit(
     questions with rationale, all responses by role, and per-question scores.
     No authentication required (token is the access control).
     """
+    # Intenta buscar en Standard (por token o por ID)
     result = await db.execute(
-        select(SurveySession).where(SurveySession.token == token)
+        select(SurveySession).where(
+            (SurveySession.token == token) | (SurveySession.id == token)
+        )
     )
     session = result.scalar_one_or_none()
+    is_pro = False
+
+    # Si no está en Standard, busca en Pro (por token o por ID)
     if not session:
-        raise HTTPException(status_code=404, detail="Survey not found")
+        res_pro = await db.execute(
+            select(ProSurveySession).where(
+                (ProSurveySession.token == token) | (ProSurveySession.id == token)
+            )
+        )
+        session = res_pro.scalar_one_or_none()
+        is_pro = True
 
-    diagnostic = await db.get(Diagnostic, session.diagnostic_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"Survey session not found for token/id: {token}")
 
-    # Get all responses
-    resp_result = await db.execute(
-        select(SurveyResponse).where(SurveyResponse.session_id == session.id)
-    )
-    responses = resp_result.scalars().all()
+    if is_pro:
+        diagnostic = await db.get(ProCase, session.case_id)
+        # Get all responses
+        resp_result = await db.execute(
+            select(ProSurveyResponse).where(ProSurveyResponse.session_id == session.id)
+        )
+        responses = resp_result.scalars().all()
+    else:
+        diagnostic = await db.get(Diagnostic, session.diagnostic_id)
+        # Get all responses
+        resp_result = await db.execute(
+            select(SurveyResponse).where(SurveyResponse.session_id == session.id)
+        )
+        responses = resp_result.scalars().all()
 
     questions_data = session.questions or {}
     questions = questions_data.get("questions", [])
@@ -312,17 +425,19 @@ async def get_survey_audit(
     q_reverse = {q["id"]: q.get("reverse_scored", False) for q in questions}
 
     # Per-question stats: raw scores and corrected scores by role
+    available_roles = (session.roles if hasattr(session, "roles") else None) or ["Estratégico", "Táctico", "Operativo"]
+    
     q_stats: dict = {}
     for q in questions:
         qid = q["id"]
         if q.get("type") != "likert_5":
             continue
         q_stats[qid] = {
-            "raw_by_role":       {"Estratégico": [], "Táctico": [], "Operativo": []},
-            "corrected_by_role": {"Estratégico": [], "Táctico": [], "Operativo": []},
+            "raw_by_role":       {role: [] for role in available_roles},
+            "corrected_by_role": {role: [] for role in available_roles},
         }
 
-    open_answers_by_role: dict = {"Estratégico": [], "Táctico": [], "Operativo": []}
+    open_answers_by_role: dict = {role: [] for role in available_roles}
 
     for resp in responses:
         role = resp.role
@@ -357,7 +472,7 @@ async def get_survey_audit(
         if is_likert and qid in q_stats:
             stats = q_stats[qid]
             entry["response_stats"] = {}
-            for role in ["Estratégico", "Táctico", "Operativo"]:
+            for role in available_roles:
                 raw_vals = stats["raw_by_role"][role]
                 cor_vals = stats["corrected_by_role"][role]
                 if raw_vals:
@@ -387,7 +502,7 @@ async def get_survey_audit(
         }
         # Compute corrected dimension score per role
         role_scores = {}
-        for role in ["Estratégico", "Táctico", "Operativo"]:
+        for role in available_roles:
             all_corrected = []
             for q in dim_questions:
                 qid = q["id"]
@@ -400,9 +515,9 @@ async def get_survey_audit(
         dim_audit.append(dim_entry)
 
     return {
-        "diagnostic_id":    str(session.diagnostic_id),
-        "organization":     diagnostic.organization_name if diagnostic else None,
-        "subprocess":       diagnostic.subprocess if diagnostic else None,
+        "diagnostic_id":    str(session.case_id) if is_pro else str(session.diagnostic_id),
+        "organization":     (diagnostic.client_name if is_pro else diagnostic.organization_name) if diagnostic else None,
+        "subprocess":       (diagnostic.domain if is_pro else diagnostic.subprocess) if diagnostic else None,
         "instrument_name":  questions_data.get("instrument_name"),
         "methodology":      questions_data.get("methodology"),
         "survey_status":    session.status,

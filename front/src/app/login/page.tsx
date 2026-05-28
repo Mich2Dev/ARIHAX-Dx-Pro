@@ -12,7 +12,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [selectedVersion, setSelectedVersion] = useState<"standard" | null>(null);
+  const [selectedVersion, setSelectedVersion] = useState<"standard" | "pro" | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -25,7 +25,11 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(email, password);
-      router.push("/dashboard");
+      if (selectedVersion === "pro") {
+        router.push("/dashboard-pro");
+      } else {
+        router.push("/dashboard");
+      }
     } catch (err: any) {
       setError(err.message ?? "Credenciales inválidas");
     } finally {
@@ -180,31 +184,42 @@ export default function LoginPage() {
                 }}>Seleccionar →</div>
               </button>
 
-              {/* Pro — deshabilitado, en desarrollo */}
-              <div
+              {/* Pro — redirige al frontend standalone */}
+              <button
+                onClick={() => setSelectedVersion("pro")}
                 style={{
                   background: '#1a1c1a',
                   padding: '32px',
                   textAlign: 'left',
                   position: 'relative',
-                  cursor: 'not-allowed',
-                  opacity: 0.72,
+                  cursor: 'pointer',
+                  border: 'none',
+                  width: '100%',
+                  transition: 'all 0.2s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = '#222422'
+                  e.currentTarget.style.transform = 'translateY(-2px)'
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = '#1a1c1a'
+                  e.currentTarget.style.transform = 'translateY(0)'
                 }}
               >
-                {/* Badge "Próximamente" */}
+                {/* Badge "Integrado" */}
                 <div style={{
                   position: 'absolute',
                   top: '16px',
                   right: '16px',
                   padding: '3px 10px',
-                  background: 'rgba(155, 109, 77, 0.18)',
-                  border: '1px solid rgba(155, 109, 77, 0.35)',
+                  background: 'rgba(120, 129, 93, 0.18)',
+                  border: '1px solid rgba(120, 129, 93, 0.35)',
                   fontSize: '9px',
                   fontFamily: 'IBM Plex Mono, monospace',
                   fontWeight: 500,
-                  color: '#9b6d4d',
+                  color: '#78815d',
                   letterSpacing: '0.08em',
-                }}>EN DESARROLLO</div>
+                }}>INTEGRADO</div>
 
                 <div style={{
                   display: 'inline-block',
@@ -222,12 +237,12 @@ export default function LoginPage() {
                   fontFamily: 'Cormorant Garamond, Georgia, serif',
                   fontSize: '28px',
                   fontWeight: 500,
-                  color: 'rgba(244, 241, 234, 0.5)',
+                  color: '#f4f1ea',
                 }}>Dx Pro</h3>
                 <p style={{
                   margin: '0 0 20px',
                   fontSize: '13px',
-                  color: 'rgba(244, 241, 234, 0.3)',
+                  color: 'rgba(244, 241, 234, 0.7)',
                 }}>Runtime avanzado con gobernanza PMEL/ATK</p>
 
                 <div style={{ display: 'grid', gap: '8px', marginBottom: '20px' }}>
@@ -242,11 +257,11 @@ export default function LoginPage() {
                         width: '4px',
                         height: '4px',
                         borderRadius: '50%',
-                        background: 'rgba(120, 129, 93, 0.4)',
+                        background: '#78815d',
                       }} />
                       <span style={{
                         fontSize: '12px',
-                        color: 'rgba(244, 241, 234, 0.3)',
+                        color: 'rgba(244, 241, 234, 0.7)',
                         fontFamily: 'IBM Plex Mono, monospace',
                       }}>{feature}</span>
                     </div>
@@ -256,10 +271,10 @@ export default function LoginPage() {
                 <div style={{
                   fontSize: '11px',
                   fontFamily: 'IBM Plex Mono, monospace',
-                  color: 'rgba(120, 129, 93, 0.4)',
+                  color: '#78815d',
                   fontWeight: 500,
-                }}>Disponible próximamente</div>
-              </div>
+                }}>Seleccionar →</div>
+              </button>
             </div>
           ) : (
             /* Login form */

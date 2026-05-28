@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     ledger_path: str = "../back/var/evidence-ledger.jsonl"
     hic_webhook_url: str = ""
     whatsapp_business_webhook: str = ""
+    dxpro_url: str = "http://localhost:8310"
+    dxpro_api_key: str = ""
 
 
 settings = Settings()

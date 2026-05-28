@@ -7,11 +7,11 @@ MODEL_ROUTING: dict[str, dict] = {
     "g02_configurador":  {"model": "gemini-2.5-flash", "max_tokens": 4096,  "temperature": 0.2},
     "g09b_ramificacion": {"model": "gemini-2.5-flash", "max_tokens": 4096,  "temperature": 0.2},
     "g10b_psicometria":  {"model": "gemini-2.5-flash", "max_tokens": 4096,  "temperature": 0.2},
-    # Brechas e hipótesis — necesita espacio para 4-5 gaps + 4-5 hipótesis detalladas
+    # Brechas e hipótesis
     "g05_brechas":       {"model": "gemini-2.5-flash", "max_tokens": 8192,  "temperature": 0.2},
-    # Scoring — necesita espacio para scores por rol, dimensión, delta_sigma, gap_pairs
+    # Scoring
     "g10a_scoring":      {"model": "gemini-2.5-flash", "max_tokens": 8192,  "temperature": 0.2},
-    # Research & design — balanced
+    # Research & design
     "g03_cienciometro":   {"model": "gemini-2.5-flash", "max_tokens": 8192, "temperature": 0.3},
     "g04_cartografo":     {"model": "gemini-2.5-flash", "max_tokens": 8192, "temperature": 0.3},
     "g06_bpmn_architect": {"model": "gemini-2.5-flash", "max_tokens": 8192, "temperature": 0.3},
@@ -28,12 +28,12 @@ MODEL_ROUTING: dict[str, dict] = {
     "irr_calculator":  {"model": "gemini-2.5-flash", "max_tokens": 8192,  "temperature": 0.3},
     "scoring_engine":  {"model": "gemini-2.5-flash", "max_tokens": 8192,  "temperature": 0.3},
     # Bayesian — low temp, max precision
-    "g11a_bayesiano": {"model": "gemini-2.5-pro", "max_tokens": 8192,  "temperature": 0.1},
-    # Executive writing — high temp for fluency, needs room for full narrative
-    "g13_redactor":   {"model": "gemini-2.5-pro", "max_tokens": 16384, "temperature": 0.7},
-    # QA & assembly — max rigor, needs full G13 output to evaluate
-    "g14_qa_control":  {"model": "gemini-2.5-pro", "max_tokens": 16384, "temperature": 0.2},
-    "docx_generator":  {"model": "gemini-2.5-pro", "max_tokens": 16384, "temperature": 0.2},
+    "g11a_bayesiano": {"model": "gemini-2.5-flash", "max_tokens": 8192,  "temperature": 0.1},
+    # Executive writing
+    "g13_redactor":   {"model": "gemini-2.5-flash", "max_tokens": 16384, "temperature": 0.7},
+    # QA & assembly
+    "g14_qa_control":  {"model": "gemini-2.5-flash", "max_tokens": 16384, "temperature": 0.2},
+    "docx_generator":  {"model": "gemini-2.5-flash", "max_tokens": 16384, "temperature": 0.2},
 }
 
 

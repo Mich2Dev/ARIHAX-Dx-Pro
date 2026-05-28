@@ -75,6 +75,7 @@ services:
       SPECS_PATH: /app/specs
       LEDGER_PATH: /app/var/evidence-ledger.jsonl
     volumes:
+      - ./back-api/src:/app/src
       - ./back/specs:/app/specs:ro
       - ./back/var:/app/var
     depends_on:
@@ -108,6 +109,7 @@ services:
       SPECS_PATH: /app/specs
       LEDGER_PATH: /app/var/evidence-ledger.jsonl
     volumes:
+      - ./back-api/src:/app/src
       - ./back/specs:/app/specs:ro
       - ./back/var:/app/var
     depends_on:

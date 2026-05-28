@@ -31,7 +31,7 @@ class ProCase(Base):
 
     # Estado del ciclo
     case_status: Mapped[str]      = mapped_column(String, default="draft")
-    # draft | running | review_ready | approved | published | rejected
+    # draft | designing | survey_open | running | review_pending | approved | published | rejected
     approval_status: Mapped[str]  = mapped_column(String, default="draft")
     # draft | pending_review | approved | rejected | published
 
@@ -48,6 +48,10 @@ class ProCase(Base):
     report_result: Mapped[dict | None]   = mapped_column(JSONB, nullable=True)
     render_result: Mapped[dict | None]   = mapped_column(JSONB, nullable=True)
     export_result: Mapped[dict | None]   = mapped_column(JSONB, nullable=True)
+
+    # Stages del pipeline Gemini (igual que Standard)
+    pipeline_stages: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # [{"tool_name": "g10a_scoring", "status": "completed", "model_used": "gemini-2.5-flash", "tokens_used": 1234, "latency_ms": 2100, "output": {...}}]
 
     # Entregables generados
     deliverables: Mapped[list | None]    = mapped_column(JSONB, nullable=True)
@@ -116,9 +120,10 @@ class ProSurveySession(Base):
     roles: Mapped[list | None]       = mapped_column(JSONB, nullable=True)
     dimensions: Mapped[list | None]  = mapped_column(JSONB, nullable=True)
     questions: Mapped[dict | None]   = mapped_column(JSONB, nullable=True)
+    branching: Mapped[dict | None]   = mapped_column(JSONB, nullable=True)
 
-    # Estado
-    status: Mapped[str]              = mapped_column(String, default="open")
+    # Estado: designing → open → closed
+    status: Mapped[str]              = mapped_column(String, default="designing")
     responses_count: Mapped[int]     = mapped_column(Integer, default=0)
     min_responses: Mapped[int]       = mapped_column(Integer, default=3)
 
@@ -143,6 +148,7 @@ class ProSurveyResponse(Base):
     role: Mapped[str]            = mapped_column(String, nullable=False)
     dimension: Mapped[str | None] = mapped_column(String, nullable=True)
     answers: Mapped[dict]        = mapped_column(JSONB, nullable=False)
+    open_answers: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     completed: Mapped[bool]      = mapped_column(Boolean, default=True)
 
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

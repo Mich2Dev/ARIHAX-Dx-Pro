@@ -49,8 +49,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     saveAuth(data.access_token, authUser);
     setUser(authUser);
-    router.push("/dashboard");
-  }, [router]);
+  }, []);
 
   const logout = useCallback(() => {
     clearAuth();

@@ -21,9 +21,11 @@ MAX_RETRIES = 3
 RETRY_DELAYS = [3, 8, 15]  # seconds between retries (increased)
 
 # Model fallback chain — if primary is overloaded, try these in order
+# gemini-2.5-flash puede estar en preview — usamos 2.0-flash como fallback estable
 MODEL_FALLBACK_CHAIN: dict[str, list[str]] = {
-    "gemini-2.5-flash": ["gemini-2.5-flash-lite", "gemini-2.5-pro"],
-    "gemini-2.5-pro":   ["gemini-2.5-flash", "gemini-2.5-flash-lite"],
+    "gemini-2.5-flash": ["gemini-2.0-flash", "gemini-1.5-flash"],
+    "gemini-2.5-pro":   ["gemini-2.5-flash", "gemini-2.0-flash"],
+    "gemini-2.0-flash": ["gemini-2.5-flash", "gemini-1.5-flash"],
 }
 
 
@@ -90,7 +92,7 @@ class PipelineExecutor:
 
     async def _call_gemini(self, tool_name: str, prompt: str, model: str, max_tokens: int, temperature: float) -> dict:
         t0 = time.monotonic()
-        response = self._client.models.generate_content(
+        response = await self._client.aio.models.generate_content(
             model=model,
             contents=prompt,
             config=genai_types.GenerateContentConfig(

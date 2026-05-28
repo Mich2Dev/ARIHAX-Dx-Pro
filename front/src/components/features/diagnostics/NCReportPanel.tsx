@@ -348,7 +348,7 @@ function BBRLive({ stages }: { stages: any[] }) {
         <TrendingUp size={18} className="text-brand-500" />
         <h3 className="font-semibold text-gray-800">Métricas de Ejecución</h3>
       </div>
-      <div className="grid grid-cols-4 gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <Metric label="Módulos OK"    value={`${completed.length}/${stages.length}`} color="text-green-600" />
         <Metric label="Fallidos"      value={failed.length}    color={failed.length > 0 ? "text-red-600" : "text-gray-400"} />
         <Metric label="Tokens Gemini" value={totalTokens.toLocaleString()} color="text-blue-600" />

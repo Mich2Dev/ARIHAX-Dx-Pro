@@ -51,23 +51,27 @@ export function DiagnosticDetail({ id }: { id: string }) {
     <div className="max-w-7xl mx-auto space-y-5">
 
       {/* ── Header card ── */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
+      <div className="bg-[#f4f1ea]/90 border-b border-[#171717]/10 pb-6 mb-8">
         <div className="flex items-start justify-between gap-4">
           <div className="flex-1 min-w-0">
+            <p className="text-xs font-mono text-[#56624b] mb-2">§ caso · {data.request_id?.slice(0, 8) ?? id}</p>
+            <h1 className="text-4xl font-serif text-[#171717] leading-none mb-3">
+              {data.organization_name}
+            </h1>
             <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-xl font-bold text-gray-900">{data.organization_name}</h1>
-              <Badge variant={statusVariant(data.status)}>
-                {t(`diagnostic.status.${data.status}` as any)}
-              </Badge>
+              <span className="inline-flex items-center gap-2 px-2.5 py-1 text-[11px] font-mono font-medium border border-[#171717]/20 text-[#171717] bg-[#171717]/5">
+                {isRunning && <Spinner className="w-3 h-3 border-[#171717] border-t-transparent" />}
+                {t(`diagnostic.status.${data.status}` as any).toUpperCase()}
+              </span>
               {data.decision && (
-                <Badge variant={decisionVariant(data.decision)}>
-                  {t(`diagnostic.decision.${data.decision}` as any)}
-                </Badge>
+                <span className="text-[11px] font-mono font-medium text-[#706f69]">
+                  {t(`diagnostic.decision.${data.decision}` as any).toUpperCase()}
+                </span>
               )}
+              <span className="text-xs text-[#706f69]">{data.domain} · {data.subprocess}</span>
             </div>
-            <p className="text-sm text-gray-500 mt-1">{data.domain} · {data.subprocess}</p>
             {data.objective && (
-              <p className="text-sm text-gray-600 mt-2 leading-relaxed line-clamp-2">
+              <p className="text-sm text-[#222522] mt-4 leading-relaxed max-w-3xl">
                 {data.objective}
               </p>
             )}
@@ -75,36 +79,29 @@ export function DiagnosticDetail({ id }: { id: string }) {
         </div>
 
         {/* Meta row */}
-        <div className="flex flex-wrap gap-4 mt-4 pt-4 border-t border-gray-100 text-xs text-gray-400">
-          <span className="flex items-center gap-1">
-            <Clock size={11} />
-            Creado: {formatDate(data.created_at)}
+        <div className="flex flex-wrap gap-4 mt-6 pt-4 border-t border-[#171717]/10 text-[11px] font-mono text-[#706f69]">
+          <span className="flex items-center gap-2">
+            <Clock size={12} /> Creado: {formatDate(data.created_at)}
           </span>
           {data.completed_at && (
-            <span className="flex items-center gap-1">
-              <Clock size={11} />
-              Completado: {formatDate(data.completed_at)}
+            <span className="flex items-center gap-2">
+              <Clock size={12} /> Completado: {formatDate(data.completed_at)}
             </span>
           )}
           {data.size_org && (
-            <span className="flex items-center gap-1">
-              <Users size={11} />
-              {data.size_org} empleados
+            <span className="flex items-center gap-2">
+              <Users size={12} /> {data.size_org} empleados
             </span>
           )}
-          <span className="flex items-center gap-1 font-mono">
-            <Building2 size={11} />
-            {data.request_id?.slice(0, 8)}…
-          </span>
         </div>
       </div>
 
       {/* ── Execute with Pro button ── */}
       {isWaiting && data.survey && (
-        <div className="bg-gradient-to-r from-purple-50 to-blue-50 border border-purple-200 rounded-2xl p-4 flex items-center justify-between gap-4">
+        <div className="bg-[#171717] p-5 flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-purple-800">¿Ejecutar con motor Pro?</p>
-            <p className="text-xs text-purple-600 mt-0.5">
+            <p className="text-sm font-medium text-[#f4f1ea]">¿Ejecutar con motor Pro?</p>
+            <p className="text-xs text-white/50 mt-1 font-mono">
               Usa el fusion cycle avanzado con gobernanza PMEL/ATK y evidence ledger HMAC
             </p>
           </div>
@@ -114,11 +111,11 @@ export function DiagnosticDetail({ id }: { id: string }) {
 
       {/* ── Status banners ── */}
       {isRunning && (
-        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center gap-3">
-          <Spinner className="w-5 h-5 border-blue-500 border-t-blue-200 shrink-0" />
+        <div className="bg-[#243c4f]/5 border border-[#243c4f]/30 border-l-[3px] border-l-[#243c4f] p-4 flex items-center gap-3">
+          <Spinner className="w-5 h-5 border-[#243c4f] border-t-transparent shrink-0" />
           <div>
-            <p className="text-sm font-semibold text-blue-800">Diagnóstico en ejecución</p>
-            <p className="text-xs text-blue-600 mt-0.5">
+            <p className="text-[13px] font-medium text-[#243c4f]">Diagnóstico en ejecución</p>
+            <p className="text-xs text-[#706f69] mt-1">
               El agente está procesando los módulos. Esta pantalla se actualiza automáticamente.
             </p>
           </div>
@@ -126,29 +123,29 @@ export function DiagnosticDetail({ id }: { id: string }) {
       )}
 
       {isDenied && (
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
+        <div className="bg-[#8b3a3a]/5 border border-[#8b3a3a]/30 border-l-[3px] border-l-[#8b3a3a] p-4">
           <div className="flex items-center gap-2 mb-2">
-            <AlertCircle size={16} className="text-red-500 shrink-0" />
-            <p className="text-sm font-semibold text-red-800">Diagnóstico denegado</p>
+            <AlertCircle size={16} className="text-[#8b3a3a] shrink-0" />
+            <p className="text-[13px] font-medium text-[#8b3a3a]">Diagnóstico denegado</p>
           </div>
           {data.rule_results?.filter((r: any) => r.outcome === "FAIL").map((r: any) => (
-            <p key={r.rule_id} className="text-xs text-red-600 mt-1 ml-6">· {r.message}</p>
+            <p key={r.rule_id} className="text-xs text-[#8b3a3a] mt-1 ml-6">· {r.message}</p>
           ))}
         </div>
       )}
 
       {isEscalated && (
-        <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4 flex items-start justify-between gap-4">
+        <div className="bg-[#9b6d4d]/5 border border-[#9b6d4d]/30 border-l-[3px] border-l-[#9b6d4d] p-4 flex items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-orange-800">Esperando aprobación humana</p>
-            <p className="text-xs text-orange-600 mt-0.5">
+            <p className="text-[13px] font-medium text-[#9b6d4d]">Esperando aprobación humana</p>
+            <p className="text-xs text-[#706f69] mt-1">
               El diagnóstico completó su análisis y está en cola de revisión.
               Un revisor debe aprobar el reporte antes de entregarlo al cliente.
             </p>
           </div>
           <Link
             href="/dashboard/reviews"
-            className="shrink-0 text-xs font-semibold text-orange-700 border border-orange-300 rounded-lg px-3 py-1.5 hover:bg-orange-100 transition-colors whitespace-nowrap"
+            className="shrink-0 text-[11px] font-mono text-[#9b6d4d] border border-[#9b6d4d]/30 px-3 py-2 hover:bg-[#9b6d4d]/10 transition-colors whitespace-nowrap"
           >
             Ir a revisiones →
           </Link>
@@ -156,11 +153,11 @@ export function DiagnosticDetail({ id }: { id: string }) {
       )}
 
       {isWaiting && (
-        <div className="bg-purple-50 border border-purple-200 rounded-2xl p-4 flex items-center gap-3">
-          <div className="w-2 h-2 rounded-full bg-purple-500 animate-pulse shrink-0" />
+        <div className="bg-[#56624b]/5 border border-[#56624b]/30 border-l-[3px] border-l-[#56624b] p-4 flex items-center gap-3">
+          <div className="w-2 h-2 rounded-full bg-[#56624b] animate-pulse shrink-0" />
           <div>
-            <p className="text-sm font-semibold text-purple-800">Encuesta en curso</p>
-            <p className="text-xs text-purple-600 mt-0.5">
+            <p className="text-[13px] font-medium text-[#56624b]">Encuesta en curso</p>
+            <p className="text-xs text-[#706f69] mt-1">
               Los empleados están respondiendo. Las gráficas se actualizan en tiempo real.
             </p>
           </div>
@@ -168,11 +165,11 @@ export function DiagnosticDetail({ id }: { id: string }) {
       )}
 
       {/* ── Main layout ── */}
-      <div className="flex gap-5 items-start">
+      <div className="flex flex-col lg:flex-row gap-5 items-start w-full">
 
         {/* ── LEFT SIDEBAR ── */}
         {showSidebar && (
-          <div className="w-72 shrink-0 sticky top-4 space-y-4">
+          <div className="w-full lg:w-72 shrink-0 lg:sticky lg:top-4 space-y-4">
             {hasGovernance && (
               <GovernancePanel rules={data.rule_results} decision={data.decision} />
             )}
@@ -185,7 +182,7 @@ export function DiagnosticDetail({ id }: { id: string }) {
         )}
 
         {/* ── RIGHT MAIN CONTENT ── */}
-        <div className="flex-1 min-w-0 space-y-5">
+        <div className="flex-1 w-full min-w-0 space-y-5">
 
           {/* Pipeline progress */}
           {hasStages && (

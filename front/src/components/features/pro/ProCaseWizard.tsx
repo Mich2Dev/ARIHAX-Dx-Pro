@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { Check } from "lucide-react";
@@ -12,11 +12,31 @@ import type { ProClientData } from "./wizard/ProStep1Client";
 import type { ProScopeData } from "./wizard/ProStep2Scope";
 import type { ProConsentData } from "./wizard/ProStep3Review";
 
+const DRAFT_KEY = "dxpro_wizard_draft";
+
+function loadDraft(): { client: ProClientData; scope: ProScopeData; step: number } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+function saveDraft(client: ProClientData, scope: ProScopeData, step: number) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(DRAFT_KEY, JSON.stringify({ client, scope, step }));
+}
+
+function clearDraft() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(DRAFT_KEY);
+}
+
 // ── pasos ─────────────────────────────────────────────────────────────────────
 const STEPS = [
-  { n: 1, label: "Datos del cliente" },
-  { n: 2, label: "Alcance" },
-  { n: 3, label: "Revisión y envío" },
+  { n: 1, label: "Perfil" },
+  { n: 2, label: "Arquitectura" },
+  { n: 3, label: "Validación" },
 ];
 
 // ── validación paso 1 ─────────────────────────────────────────────────────────
@@ -43,15 +63,59 @@ function validateStep1(d: ProClientData): Partial<Record<keyof ProClientData, st
 // ── componente ────────────────────────────────────────────────────────────────
 export function ProCaseWizard() {
   const router = useRouter();
-  const [step, setStep]       = useState(1);
-  const [client, setClient]   = useState<ProClientData>(defaultClient);
-  const [scope, setScope]     = useState<ProScopeData>(defaultScope);
+  const draft = loadDraft();
+  const [step, setStep]       = useState(draft?.step ?? 1);
+  const [client, setClient]   = useState<ProClientData>(draft?.client ?? defaultClient);
+  const [scope, setScope]     = useState<ProScopeData>(draft?.scope ?? defaultScope);
   const [consent, setConsent] = useState<ProConsentData>(defaultConsent);
   const [errors, setErrors]   = useState<Partial<Record<keyof ProClientData, string>>>({});
 
+  // Guardar borrador cada vez que cambian los datos
+  useEffect(() => { saveDraft(client, scope, step); }, [client, scope, step]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cloneId = params.get("clone_from");
+    
+    // Si venimos de un clone explícito, ignoramos el borrador local
+    if (cloneId) {
+      clearDraft();
+      apiPro.get(`/pro/cases/${cloneId}`).then(res => {
+        const data = res.data;
+        const extra = data.input_payload?.extra || {};
+        setClient({
+          engagement_id: data.engagement_id || "",
+          client_name: data.client_name || "",
+          legal_name: extra.legal_name || "",
+          nit: extra.nit || "",
+          sector: extra.sector || "Tecnología",
+          city: extra.city || "",
+          country: extra.country || "",
+          size_org: extra.size_org || "51-200",
+          years_operating: extra.years_operating || "",
+          contact_name: extra.contact_name || "",
+          contact_role: extra.contact_role || "",
+          contact_email: extra.contact_email || "",
+          contact_phone: extra.contact_phone || "",
+          domain: data.domain || "Desarrollo de software",
+          symptom: "", // Limpio para el nuevo diagnóstico
+          problem_since: "",
+          areas_count: "1",
+          previous_attempts: "No",
+          expected_outcome: "",
+          deadline: "30 días",
+          confidentiality: "Standard",
+        });
+      });
+    }
+  }, []);
+
   const mutation = useMutation({
     mutationFn: (payload: any) => apiPro.post("/pro/cases", payload).then(r => r.data),
-    onSuccess: (data) => router.push(`/dashboard-pro/cases/${data.id}`),
+    onSuccess: (data) => {
+      clearDraft();
+      router.push(`/dashboard-pro/cases/${data.id}`);
+    },
   });
 
   function handleNext1() {
@@ -104,11 +168,20 @@ export function ProCaseWizard() {
           § nuevo caso
         </p>
         <h1 style={{ margin: "6px 0 0", fontFamily: "Cormorant Garamond, Georgia, serif", fontWeight: 500, fontSize: "52px", lineHeight: 0.92, color: "#171717" }}>
-          Crear caso Pro
+          Nuevo Diagnóstico Pro
         </h1>
-        <p style={{ margin: "10px 0 0", fontSize: "13px", color: "#706f69" }}>
-          El sistema ejecutará el ciclo de fusión diagnóstica gobernado PMEL/ATK completo.
+        <p style={{ margin: "10px 0 0", fontSize: "14px", color: "#706f69", maxWidth: "600px", lineHeight: 1.5 }}>
+          Inicie un ciclo de evaluación de alta fidelidad. El sistema generará instrumentos adaptativos y procesará los resultados mediante síntesis bayesiana gobernada.
         </p>
+        {loadDraft() && (
+          <button
+            onClick={() => { clearDraft(); setClient(defaultClient); setScope(defaultScope); setStep(1); }}
+            style={{ marginTop: "8px", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "#8b3a3a", background: "transparent", border: "none", cursor: "pointer", padding: 0 }}
+            type="button"
+          >
+            × Limpiar borrador guardado
+          </button>
+        )}
       </div>
 
       {/* Stepper */}

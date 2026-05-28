@@ -7,14 +7,16 @@ import { Plus, Loader2, RefreshCw, Clock, CheckCircle } from "lucide-react";
 import { apiPro } from "@/lib/api-pro";
 import { formatDate } from "@/lib/utils";
 
-type Filter = "all" | "running" | "review_ready" | "approved" | "rejected";
+type Filter = "all" | "running" | "review_pending" | "approved" | "rejected";
 
 const S_COLOR: Record<string, string> = {
-  draft: "#706f69", running: "#243c4f", review_ready: "#9b6d4d",
+  draft: "#706f69", designing: "#4a5568", survey_open: "#2d6a4f",
+  running: "#243c4f", review_pending: "#9b6d4d",
   approved: "#56624b", published: "#56624b", rejected: "#8b3a3a",
 };
 const S_LABEL: Record<string, string> = {
-  draft: "Borrador", running: "Ejecutando", review_ready: "En revisión",
+  draft: "Borrador", designing: "Configurando", survey_open: "Recolección",
+  running: "Ejecutando", review_pending: "En revisión",
   approved: "Aprobado", published: "Publicado", rejected: "Rechazado",
 };
 
@@ -29,15 +31,15 @@ export default function ProCasesPage() {
 
   const all: any[] = data?.items ?? [];
   const filtered = filter === "all" ? all : all.filter(c => {
-    if (filter === "running")      return c.case_status === "running";
-    if (filter === "review_ready") return c.case_status === "review_ready";
-    if (filter === "approved")     return ["approved", "published"].includes(c.case_status);
-    if (filter === "rejected")     return c.case_status === "rejected";
+    if (filter === "running")        return ["running", "survey_open", "designing"].includes(c.case_status);
+    if (filter === "review_pending") return c.case_status === "review_pending";
+    if (filter === "approved")       return ["approved", "published"].includes(c.case_status);
+    if (filter === "rejected")       return c.case_status === "rejected";
     return true;
   });
 
-  const runningCount  = all.filter(c => c.case_status === "running").length;
-  const reviewCount   = all.filter(c => c.case_status === "review_ready").length;
+  const runningCount  = all.filter(c => ["running", "survey_open", "designing"].includes(c.case_status)).length;
+  const reviewCount   = all.filter(c => c.case_status === "review_pending").length;
   const doneCount     = all.filter(c => ["approved", "published"].includes(c.case_status)).length;
 
   return (
@@ -119,11 +121,11 @@ export default function ProCasesPage() {
           </p>
           <div style={{ display: "flex", gap: "3px" }}>
             {([
-              { key: "all",          label: "Todos" },
-              { key: "running",      label: "Ejecutando" },
-              { key: "review_ready", label: "En revisión" },
-              { key: "approved",     label: "Aprobados" },
-              { key: "rejected",     label: "Rechazados" },
+              { key: "all",             label: "Todos" },
+              { key: "running",         label: "Activos" },
+              { key: "review_pending",  label: "En revisión" },
+              { key: "approved",        label: "Aprobados" },
+              { key: "rejected",        label: "Rechazados" },
             ] as { key: Filter; label: string }[]).map(tab => (
               <button key={tab.key} onClick={() => setFilter(tab.key)} style={{
                 padding: "5px 10px", fontSize: "11px", fontFamily: "IBM Plex Mono, monospace",

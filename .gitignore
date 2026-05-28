@@ -51,3 +51,12 @@ resp*.json
 *.tmp
 *.bak
 *.swp
+
+# Local Data and Session Metadata
+brain/
+back/var/*.jsonl
+back/var/*.log
+data/
+logs/
+.tools/
+*.lnk
