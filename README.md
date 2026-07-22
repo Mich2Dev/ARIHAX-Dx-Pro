@@ -2,7 +2,7 @@
 
 > **PRIORIDAD DE LECTURA:** antes de tocar código, lee  
 > **[docs/PRIORIDAD_LECTURA_ESTADO_OPERATIVO_DX_PRO.md](docs/PRIORIDAD_LECTURA_ESTADO_OPERATIVO_DX_PRO.md)**  
-> (estado operativo — pipeline G01–G14, motor de fenómeno P01–P07, coherencia fail-closed).
+> (estado julio 2026 — paquete Documentos 1·2·3, pipeline G01–G14, motor P01–P07, resiliencia G01/G03).
 
 Plataforma de diagnósticos organizacionales gobernados — **Sinergia Consulting Group S.A.S.**
 

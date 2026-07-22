@@ -4,9 +4,9 @@
 
 | Campo | Valor |
 |-------|-------|
-| **Rama activa** | `dev` |
-| **Commit de referencia** | `583c388` — `feat(pro): motor de fenómeno, coherencia fail-closed y resiliencia G12/G13` |
-| **Fecha de corte** | 10 de julio de 2026 |
+| **Rama activa** | `dev` (sincronizada con `main`) |
+| **Commit de referencia** | `431e610` — docs README profesional + trabajo previo en paquete Documentos / resiliencia G01–G03 |
+| **Fecha de corte** | 22 de julio de 2026 |
 | **Repositorios** | Canónico: [Mich2Dev/ARHIAX-Dx-Pro](https://github.com/Mich2Dev/ARHIAX-Dx-Pro) · Espejo: [Marcelo7225/ARHIAX-Dx-Pro](https://github.com/Marcelo7225/ARHIAX-Dx-Pro) |
 | **Caso piloto de referencia** | **CD Global** — construcción / climatización retail |
 | **Producción** | https://arhiax-dx-pro-187668243215.southamerica-east1.run.app/ |
@@ -15,11 +15,11 @@
 
 ## 1. Qué es Dx Pro (en una frase)
 
-**Dx Pro** es el consultor que le dice al implementador **qué hacer y cómo**, con tres piezas:
+**Dx Pro** nombra el fenómeno, resuelve la contradicción (motor), prueba en Campo y entrega un **paquete de 3 roles** — no un PDF monstruo:
 
-1. **El problema vale X** — pérdida de productividad / oportunidad (sector o datos de empresa).
-2. **La evidencia es Y** — fenómeno nombrado, hipótesis DDF, encuesta, cuellos de botella.
-3. **Se resuelve así Z** — TO-BE, roadmap, brief para desarrollo.
+1. **DX** — fenómeno + motor (equipo / método)  
+2. **Ejecutivo** — decisión para sponsor / junta (PDF / DOCX / MD)  
+3. **Técnico** — implementación anclada al motor (DOCX / MD)  
 
 Después **Dx se retira**; la implementación es otro equipo.
 
@@ -29,15 +29,14 @@ Referencia metodológica interna: carpeta `caso_ivania_Ray_miller_jefe/` (métod
 
 ## 2. En qué punto estamos AHORA (julio 2026)
 
-Estamos en fase de **endurecer el pipeline para que un caso real (Ivania) cierre sin PDF contaminado**.
+Fase: **paquete de entrega claro + pipeline que se recupera solo** cuando Gemini falla JSON o se desvía del síntoma.
 
 | Estado | Descripción |
 |--------|-------------|
-| **Hecho** | Wizard 3 pasos, encuesta adaptativa G09, pipeline G01–G14, guards de coherencia, motor de fenómeno P01–P07, fallback G13, UI de transparencia |
-| **En prueba local** | Caso Ivania en `localhost:3002` — fenómeno nombrado OK, encuesta 1/1, síntesis falla o se bloquea en G12/G13 |
-| **Bloqueo activo** | Compuertas detectan contenido **`credit` / crédito** ajeno al intake y **detienen el pipeline** (comportamiento correcto) |
-| **Causa raíz (código actual)** | Ver sección 5 — **no** es un índice vectorial compartido (aún no existe en este repo) |
-| **Pendiente inmediato** | Fallback determinístico **G12**, compuerta en G03/G04, desplegar `dev` a Cloud Run, paquete DX unificado |
+| **Hecho** | Wizard con hints por campo · Documentos 1·DX / 2·Ejecutivo / 3·Técnico (MD+DOCX) · motor P01–P07 · coherencia G03/G04/G06/G12/G13 · fallbacks G01/G03/G06/G12/G13 · auto-reconcile de casos sellados corruptos · auditoría de etapas en UI |
+| **En prueba local** | Casos guiados en `localhost:3001` — arquitectura a veces lenta o huérfana si se reinicia la API a mitad de G05+ |
+| **Comportamiento correcto** | Compuertas `credit` / `vacation` / `hr_onboarding` siguen fail-closed si el LLM inventa dominio ajeno |
+| **Pendiente inmediato** | Desplegar `dev` a Cloud Run · endurecer reanudación si el API se reinicia mid-pipeline · unificar contenido PDF/DOCX/MD del ejecutivo |
 
 ---
 
@@ -47,23 +46,29 @@ Estamos en fase de **endurecer el pipeline para que un caso real (Ivania) cierre
 
 | Paso UI | Componente | Qué captura |
 |---------|------------|-------------|
-| **Perfil** | `ProStep1Client.tsx` | Identidad, contacto, síntoma, `expected_outcome`, alcance |
-| **Arquitectura** | `ProStep2Scope.tsx` | `survey_mode`, roles, dimensiones, **paquete hipótesis DDF** (`hypothesisPack.ts`) |
-| **Validación** | `ProStep3Consent.tsx` | Consentimientos T1/T3 |
+| **Cliente / dolor** | `ProStep1Client.tsx` | Identidad, contacto, síntoma, intentos previos, `expected_outcome` (+ hints) |
+| **Alcance** | `ProStep2Scope.tsx` | `survey_mode`, roles, dimensiones, **paquete hipótesis DDF** |
+| **Revisión** | `ProStep3Review.tsx` | Checklist + consentimientos T1/T3 |
 
-### 3.2 Detalle de caso — `front/src/app/dashboard-pro/cases/[id]/page.tsx`
+### 3.2 Workspace del caso — `CaseWorkspace.tsx`
 
-| Bloque UI | Backend |
-|-----------|---------|
-| **Motor de Fenómeno** | `ProPhenomenonPanel.tsx` → `POST /pro/cases/{id}/analyze` |
-| **Descargas .md fenómeno** | `GET .../download/phenomenon-internal` · `.../phenomenon-discovery` |
-| **Lifecycle** Arquitectura → Recolección → Fusión IA → Validación HIL | Estados en `ProCase.case_status` |
-| **REINTENTAR SÍNTESIS** | `POST /pro/cases/{id}/run` (también desde estado `error`) |
+| Vista | Rol |
+|-------|-----|
+| Encargo → Fenómeno → Resolución | Núcleo Dx (naming + motor) |
+| Campo → Síntesis → Sello | Evidencia y firma |
+| Mapa · Documentos | Auditoría y paquete 1·2·3 |
 
-### 3.3 Encuesta pública
+### 3.3 Descargas
+
+| Pieza | Rutas |
+|-------|--------|
+| **1 · DX** | `GET .../download/phenomenon-internal` · `.../phenomenon-internal/docx` |
+| **2 · Ejecutivo** | `GET .../download/{pdf\|docx\|markdown}` (post-sello) |
+| **3 · Técnico** | `GET .../download/technical` · `.../technical/docx` |
+
+### 3.4 Encuesta pública
 
 - URL: `/survey/pro/{token}`
-- Componente: `SurveyForm.tsx`
 - Submit: `POST /pro/survey/{token}/submit` (sin auth)
 
 ---
@@ -74,176 +79,127 @@ Estamos en fase de **endurecer el pipeline para que un caso real (Ivania) cierre
 
 ```
 draft → designing → survey_open → running → review_pending → approved → published
+                 ↘ design_failed / naming_failed → recover
                                                       ↘ error
 ```
 
 ### 4.2 Cuándo corre cada bloque
 
-| Fase UI | Agentes | Archivo orquestador |
-|---------|---------|---------------------|
-| **Arquitectura** (al crear caso) | G01–G08 + G09a/b/c | `back-api/src/api/routers/pro.py` → `_generate_survey_background` |
-| **Recolección** | — (solo encuesta) | `ProSurveySession` + respuestas |
+| Fase UI | Agentes | Orquestación |
+|---------|---------|--------------|
+| **Arquitectura** (al crear / recover) | G01–G08 + G09a/b/c | `pro.py` → `_generate_survey_background` |
+| **Recolección** | — | Encuesta |
 | **Fusión IA** | G10a–G14 | `pro.py` → `_run_diagnostic_background` |
-| **Fenómeno** (paralelo, manual) | P01–P07 | `phenomenon_engine.py` → `POST .../analyze` |
+| **Fenómeno** | P01–P07 | `phenomenon_engine.py` → `POST .../analyze` |
 
-Listas de herramientas: `back-api/src/api/pipeline/pro_pipeline_tools.py`
+Listas: `back-api/src/api/pipeline/pro_pipeline_tools.py`
 
-- `RESEARCH_DESIGN_TOOLS` = G01–G08 + bpmn_generator  
-- `SURVEY_TOOLS` = G09a, G09b, G09c  
-- `ANALYSIS_TOOLS` = G10a–G14  
+### 4.3 Resiliencia (no tumbar el caso)
 
-### 4.3 Motor de Fenómeno (Governex / Ray)
+| Etapa | Si Gemini falla / se desvía |
+|-------|------------------------------|
+| G01 | Fallback mandato anclado al intake (`pro_g01_fallback.py`) |
+| G03 | Reintento + fallback cienciometría anclada (`pro_g03_fallback.py`) |
+| G06 | Reintento + AS-IS anclado (`pro_g06_fallback.py`) |
+| G12 / G13 | Fallbacks desde caso / G12 (`pro_g12_fallback.py`, `pro_g13_fallback.py`) |
 
-| Doc | Código |
-|-----|--------|
-| `docs/DX_PHENOMENON_ENGINE.md` | `phenomenon_engine.py`, `prompts/phenomenon.py` |
-| Persistencia | `input_payload.phenomenon_analysis` |
-| Documentos derivados | `pro_phenomenon_documents.py` |
+La coherencia (`pro_coherence.py`) **sigue midiendo anclaje**; los fallbacks están hechos para **pasar el gate con el síntoma del caso**, no para inventar dominio ajeno.
 
-Fenómeno nombrado en caso Ivania (local): **«Saber Operacional Disperso y No Sedimentado»**.
+### 4.4 Lo que NO está implementado (roadmap)
 
-### 4.4 Lo que NO está implementado (arquitectura objetivo Ray)
+| Componente | Estado |
+|------------|--------|
+| Índice vectorial por `case_id` | No existe |
+| Retrieval real Semantic Scholar / OpenAlex | No integrado |
+| C09 INTERP Bridge | No cableado |
 
-Ray Miller describe **Layer 4** con cienciométrica → patentométrica → literatura gris → **índice vectorial** → **C09 INTERP Bridge**.
-
-En **este repositorio hoy**:
-
-| Componente objetivo | Estado en `dev` |
-|---------------------|------------------|
-| Índice vectorial por `case_id` | **No existe** (sin Chroma/Qdrant/embeddings) |
-| C09 INTERP Bridge | **No cableado** en `back-api` |
-| G03 Cienciómetro / G04 Cartógrafo | **Prompts a Gemini** que *simulan* literatura y benchmarks (`prompts/research.py`) |
-| Recuperación real Semantic Scholar / OpenAlex | **No integrada** |
-
-La compuerta de coherencia es **código Python**: `pro_coherence.py` — no un bridge separado.
+G03/G04 siguen siendo **prompts a Gemini** (literatura/benchmarks simulados), con gate de coherencia en código.
 
 ---
 
-## 5. El problema que estamos solucionando (prioridad #1)
+## 5. Problema histórico (prioridad ya mitigada)
 
-### 5.1 Síntoma visible
-
-Error en UI del caso:
+### 5.1 Síntoma que motivó las compuertas
 
 ```text
-g12_hallazgos: coherencia con el caso: contenido ajeno al caso (credit): el intake no menciona este tema
+g12_hallazgos: coherencia con el caso: contenido ajeno al caso (credit)
 ```
 
-(o el mismo mensaje con `g13_redactor`).
+### 5.2 Reglas de drift (`pro_coherence.py`)
 
-### 5.2 Qué significa
+| ID | Temas bloqueados si no están en el intake |
+|----|------------------------------------------|
+| `credit` | solicitudes / aprobación de crédito |
+| `vacation` | vacaciones / permisos genéricos |
+| `hr_onboarding` | onboarding / nuevo ingreso |
 
-El módulo `pro_coherence.py` compara la salida del LLM contra el **intake anclado** (`build_case_anchors`). Si aparecen patrones de:
+### 5.3 Operación hoy
 
-| ID regla | Temas bloqueados |
-|----------|------------------|
-| `credit` | solicitudes de crédito, aprobación de crédito, credit application |
-| `vacation` | vacaciones, permisos laborales genéricos |
-| `hr_onboarding` | onboarding, nuevo ingreso |
-
-…y el intake **no** menciona esos temas → `PipelineStageFailureError` → caso en **`error`**.
-
-**Esto es intencional (fail-closed).** Antes el PDF salía con basura (vacaciones, RRHH, crédito) hacia el cliente.
-
-### 5.3 Causa raíz en el código ACTUAL (no en Financie·Crédito vía retrieval)
-
-Ray sospecha contaminación del proyecto **ARHIAX Financie·Crédito** vía índice compartido. Esa hipótesis es válida para la **arquitectura futura**, pero en Dx Pro **hoy**:
-
-1. **G03/G04/G06–G08** generan “evidencia” con Gemini en **Arquitectura** y se guardan en `input_payload.research_design` **por caso**.
-2. **G12** sintetiza hallazgos desde G07, G08, G11a, G11b (`prompts/reporting.py` — `G12_HALLAZGOS`).
-3. Gemini **reintroduce plantillas genéricas** (crédito, banca) o deriva por **«liquidación»** (financiera vs cierre de órdenes de mantenimiento).
-4. La compuerta lo atrapa en G12 o G13.
-
-**Verificación para quien clone el repo:**
-
-```bash
-# Inspeccionar outputs guardados del caso (Postgres local o script)
-python back-api/scripts/audit_all_documents.py
-```
-
-Buscar en `pipeline_stages` / `research_design` si **G03 o G04** ya contienen “crédito” **antes** de Fusión IA.
-
-### 5.4 Diagrama del flujo del defecto
-
-```mermaid
-flowchart TD
-    A[Intake CD GLOBAL<br/>cotización · liquidación · mantenimiento] --> B[G01-G08 Arquitectura<br/>Gemini simula G03/G04]
-    B --> C{¿G03/G04 con credit?}
-    C -->|Sí| D[Contaminación aguas arriba<br/>persistida en DB del caso]
-    C -->|No| E[G12/G13 confabulan credit]
-    D --> F[G12 hallazgos]
-    E --> F
-    F --> G[pro_coherence.py<br/>drift rule credit]
-    G --> H[case_status = error ✓<br/>PDF NO entregado]
-```
+- Fail-closed para **contenido ajeno**.  
+- Fail-recover para **JSON inválido** o **poca relación con el síntoma** en G01/G03 (reintento + fallback anclado).  
+- Si la API se reinicia a mitad de arquitectura, una etapa puede quedar `running` huérfana → **Recuperar arquitectura**.
 
 ---
 
-## 6. Qué ya se implementó para mitigar (commit `583c388`)
+## 6. Qué hay en el código reciente (referencia `7d1949d` / `431e610`)
 
-| Área | Archivo | Qué hace |
-|------|---------|----------|
-| Coherencia / drift | `pro_coherence.py` | Anclas por síntoma, sector, fenómeno, incidentes DDF |
-| Encuesta single-rater | `pro_survey_mode.py` | 1 respuesta mínima si solo `executive` |
-| Roles en español | `ProStep2Scope.tsx`, backend roles | Estratégico / Operativo / Táctico |
-| Motor fenómeno | `phenomenon_engine.py` | P01–P07 + downloads MD |
-| Fix rutas MD | `pro.py` (orden rutas) | `phenomenon-internal` antes de `download/{target}` |
-| Fallback G13 | `pro_g13_fallback.py`, `_run_g13_redactor` | Si Gemini falla → narrativa desde G12/intake |
-| Reintentos JSON | `executor.py` | Reintento si JSON inválido / truncado |
-| UI error + retry | `cases/[id]/page.tsx` | Botón **REINTENTAR SÍNTESIS** |
-| Tests | `test_pro_coherence.py`, `test_pro_g13_fallback.py`, `test_phenomenon_engine.py` | |
-| Auditoría | `AUDITORIA_DOCUMENTOS_PRO.json`, `scripts/audit_all_documents.py` | |
+| Área | Archivos clave |
+|------|----------------|
+| Documentos 1·2·3 | `CaseWorkspace.tsx` (DocsHub), `pro_phenomenon_documents.py`, `pro_pack_docx.py`, rutas en `pro.py` |
+| Wizard instructivo | `ProStep1Client.tsx`, `ProStep2Scope.tsx`, `ProStep3Review.tsx` |
+| Fallbacks G01/G03 | `pro_g01_fallback.py`, `pro_g03_fallback.py`, `_run_g01_*` / `_run_g03_*` en `pro_pipeline_tools.py` |
+| Coherencia | `pro_coherence.py` |
+| Auto-reconcile sellado | `_reconcile_corrupt_case_status` en `pro.py` |
 
-### Lo que falta (siguiente sprint)
+### Pendiente
 
 | Ítem | Prioridad |
 |------|-----------|
-| **Fallback G12** (`build_g12_fallback_from_g07`) — mismo patrón que G13 | Alta |
-| Compuerta coherencia en **G03/G04** al guardar `research_design` | Alta |
-| Desplegar `dev` → Cloud Run revisión nueva | Alta |
-| Paquete DX unificado (problema + evidencia + solución + handoff dev) | Media |
-| Índice literatura por `case_id` (TR Ray Miller) | Roadmap |
+| Deploy Cloud Run de `dev` | Alta |
+| Reanudar pipeline si el proceso API muere mid-stage | Alta |
+| Mismo contenido en PDF / DOCX / MD del ejecutivo | Media |
+| Índice de literatura por caso | Roadmap |
 
 ---
 
-## 7. Caso piloto: CD GLOBAL (IVANIA RUA)
+## 7. Caso piloto de referencia: CD Global
 
 | Campo | Valor orientativo |
 |-------|-------------------|
-| Cliente | CD GLOBAL (IVANIA RUA) |
+| Cliente | CD Global |
 | Sector | Construcción |
 | Dominio | Operaciones y producción |
-| Síntoma | Lentitud cotización, requisición, liquidación, mantenimiento |
-| Encuesta | Single-rater (Ivania / Estratégico) |
-| Fenómeno | Saber Operacional Disperso y No Sedimentado |
-| Producción (histórico) | UUID `d1356675-4dc3-49ac-b33f-4c3ab1c3a4b0` — PDF viejo contaminado |
-| Local (sesión reciente) | UUID `5c47cdc1-4f8e-465b-aed3-e0622e762c6c` |
-
-Datos de llenado wizard: ver conversación / guía alineada a `ProStep1Client.tsx` (10 empleados, Barranquilla, hipótesis DDF con `incidente_texto`).
+| Síntoma | Lentitud cotización / requisición / liquidación / mantenimiento |
+| Fenómeno (histórico local) | Saber operacional disperso / no sedimentado |
 
 ---
 
-## 8. Desarrollo local (arranque rápido)
+## 8. Desarrollo local
 
 ```bash
 git clone https://github.com/Mich2Dev/ARHIAX-Dx-Pro.git
 cd ARHIAX-Dx-Pro
 git checkout dev
-docker compose up -d
+docker compose up -d --build
 ```
 
 | URL | Uso |
 |-----|-----|
-| http://localhost:3001 | Front Docker |
-| http://localhost:3002 | Front dev (`npm run dev -- --port 3002`) si 3000 ocupado |
-| http://localhost:8000 | API |
+| http://localhost:3001 | Front (imagen Docker — requiere rebuild tras cambios UI) |
+| http://localhost:8000 | API (código montado en volumen) |
 
 Login seed: `admin@arhiax.com` / ver `.env` (`SEED_*`).
 
-**Tras cambios en `back-api/src`:**
+```bash
+docker compose restart api          # cambios back-api
+docker compose build frontend && docker compose up -d frontend   # cambios front
+```
+
+### Sincronizar remotes
 
 ```bash
-docker compose restart api
+git push origin HEAD:dev && git push origin HEAD:main
+git push marcelo HEAD:dev && git push marcelo HEAD:main
 ```
 
 ---
@@ -252,54 +208,27 @@ docker compose restart api
 
 | Prioridad | Ruta | Para qué |
 |-----------|------|----------|
-| ⭐⭐⭐ | `docs/PRIORIDAD_LECTURA_ESTADO_OPERATIVO_DX_PRO.md` | **Este documento** |
-| ⭐⭐⭐ | `back-api/src/api/pipeline/pro_coherence.py` | Compuertas credit/vacation/onboarding |
-| ⭐⭐⭐ | `back-api/src/api/pipeline/pro_pipeline_tools.py` | Orquestación G01–G14, fallback G13 |
-| ⭐⭐ | `back-api/src/api/routers/pro.py` | API casos, run, analyze, downloads |
-| ⭐⭐ | `back-api/src/api/pipeline/phenomenon_engine.py` | Motor P01–P07 |
-| ⭐⭐ | `docs/DX_PHENOMENON_ENGINE.md` | Spec fenómeno |
-| ⭐⭐ | `AUDITORIA_DOCUMENTOS_PRO.json` | Auditoría entregables |
-| ⭐ | `back-api/docs-project/ESTADO_ACTUAL_Y_PIPELINE.md` | Pipeline histórico (parcialmente desactualizado) |
-| ⭐ | `back-api/docs-project/FLUJO_AGENTES_COHERENCIA_DIAGNOSTICO.md` | Flujo agentes |
+| ★★★ | `docs/PRIORIDAD_LECTURA_ESTADO_OPERATIVO_DX_PRO.md` | Este documento |
+| ★★★ | `front/.../case-workspace/CaseWorkspace.tsx` | Workspace + Documentos |
+| ★★★ | `back-api/src/api/pipeline/pro_coherence.py` | Compuertas |
+| ★★★ | `back-api/src/api/pipeline/pro_pipeline_tools.py` | Orquestación + fallbacks |
+| ★★ | `back-api/src/api/routers/pro.py` | API casos / recover / downloads |
+| ★★ | `back-api/src/api/pipeline/phenomenon_engine.py` | Motor P01–P07 |
+| ★★ | `docs/DX_PHENOMENON_ENGINE.md` | Spec fenómeno |
 
 ---
 
-## 10. Comandos útiles
+## 10. Glosario rápido
 
-```bash
-# Tests coherencia + fenómeno + G13 fallback
-cd back-api && PYTHONPATH=src python -m pytest tests/test_pro_coherence.py tests/test_pro_g13_fallback.py tests/test_phenomenon_engine.py -q
-
-# E2E Pro (crea caso demo)
-python scripts/run_pro_e2e.py
-
-# Auditoría documentos
-python back-api/scripts/audit_all_documents.py
-```
+| Término | Significado |
+|---------|-------------|
+| **DX / Ejecutivo / Técnico** | Paquete de 3 roles en Documentos |
+| **DDF** | Hipótesis con incidente vivido |
+| **Fail-closed** | No entregar basura al cliente |
+| **Fail-recover** | Reintento / fallback anclado sin inventar dominio |
+| **HIL** | Sello humano antes del ejecutivo |
+| **Motor** | Resolución TRIZ del fenómeno |
 
 ---
 
-## 11. Glosario rápido
-
-| Término | Significado en Dx Pro |
-|---------|----------------------|
-| **DDF** | Datos duros del formulario — hipótesis con `incidente_texto` obligatorio |
-| **Fail-closed** | Si el LLM falla o contamina → error explícito, no PDF basura |
-| **G12** | Sintetizador de hallazgos (`G12_HALLAZGOS`) |
-| **G13** | Redactor ejecutivo (`G13_REDACTOR`) |
-| **HIL** | Human-in-the-loop — aprobación consultor antes de publicar |
-| **Intake** | Datos del wizard paso 1–3 |
-| **Kill Critic** | P06 del motor de fenómeno — gates antes de propuesta comercial |
-| **PMEL/ATK** | Gobernanza — panel en detalle de caso |
-
----
-
-## 12. Contacto / contexto de negocio
-
-- **Producto:** diagnóstico que cuantifica el problema, muestra evidencia y define solución — luego Dx se retira.
-- **Fuentes de cuantificación:** (1) benchmarks sectoriales G04/G07, (2) datos financieros empresa (wizard futuro).
-- **Referencia metodológica:** Ray Miller — fenómeno → evidencia → solución; no parchear PDFs a mano.
-
----
-
-*Documento mantenido por el equipo Dx Pro. Actualizar al cerrar el caso Ivania o al desplegar fallback G12.*
+*Documento del equipo Dx Pro. Actualizar al desplegar a Cloud Run o al cambiar el paquete de entrega.*
