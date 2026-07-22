@@ -94,11 +94,22 @@ async function extractDownloadError(e: unknown): Promise<string> {
     if (status === 403) {
       return "El informe solo se descarga después de sellar el caso.";
     }
+    if (status === 500) {
+      return (
+        "Falló la generación del archivo (error del servidor). " +
+        "Probá «Regenerar informe» o descargá primero el análisis de fenómeno (.md) desde Documentos."
+      );
+    }
   }
   if (e instanceof Error && /status code 409/i.test(e.message)) {
     return (
       "El informe no pasó el control de coherencia. " +
       "No lo descargamos para evitar contenido inventado. Regenerá el informe."
+    );
+  }
+  if (e instanceof Error && /status code 500/i.test(e.message)) {
+    return (
+      "Falló la generación del archivo. Regenerá el informe o usá el paquete de resolución (.md)."
     );
   }
   return e instanceof Error ? e.message : "Error al descargar";

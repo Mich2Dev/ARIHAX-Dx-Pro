@@ -8,6 +8,7 @@ Tu función es mapear la evidencia académica y científica relevante para el di
 CONTEXTO DEL CASO (OBLIGATORIO — no te desvíes):
 {case_anchors}
 {survey_mode_note}
+{coherence_retry_note}
 
 - Organización: {organization_name}
 - Sector económico: {sector}
@@ -21,10 +22,11 @@ REGLAS:
 - Toda la salida en ESPAÑOL.
 - Solo literatura aplicable al subproceso y síntoma indicados.
 - PROHIBIDO: onboarding de empleados, vacaciones, crédito bancario u otros temas que no figuren en el contexto del caso.
+- ANCLAJE OBLIGATORIO: en scientific_consensus y en cada key_finding debés repetir al menos dos palabras concretas del subproceso o del síntoma (ej. si el caso habla de empaque, liberación, temperatura, túnel, lotes — usá esas palabras). Literatura genérica de “calidad” sin esas palabras será rechazada.
 
 INSTRUCCIONES:
-1. Identifica 5-8 fuentes académicas relevantes (artículos, estudios, meta-análisis).
-2. Mapea los hallazgos científicos más relevantes para el síntoma reportado.
+1. Identifica 5-8 fuentes académicas relevantes (artículos, estudios, meta-análisis) al subproceso indicado.
+2. Mapea los hallazgos científicos más relevantes para el síntoma reportado (citando términos del síntoma).
 3. Identifica metodologías validadas para diagnosticar este tipo de problema.
 4. Extrae factores causales documentados en la literatura.
 
@@ -37,11 +39,11 @@ Responde ÚNICAMENTE en JSON:
       "year": 2023,
       "source": "Semantic Scholar|OpenAlex|Google Scholar",
       "relevance": "ALTA|MEDIA",
-      "key_finding": "hallazgo principal relevante para el diagnóstico",
+      "key_finding": "hallazgo principal que menciona términos del subproceso/síntoma del caso",
       "methodology": "metodología usada en el estudio"
     }
   ],
-  "scientific_consensus": "resumen del consenso científico sobre el problema",
+  "scientific_consensus": "resumen del consenso científico anclado al subproceso y síntoma del caso",
   "validated_methodologies": ["metodología 1", "metodología 2"],
   "causal_factors_documented": ["factor 1", "factor 2", "factor 3"],
   "research_gaps": "brechas de investigación identificadas"

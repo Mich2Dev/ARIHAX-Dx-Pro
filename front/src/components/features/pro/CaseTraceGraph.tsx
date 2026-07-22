@@ -20,12 +20,13 @@ import {
 } from "d3-force";
 import {
   buildNeuralCaseGraph,
+  dxExplain,
   familyLabel,
   GRAPH_FILTERS,
   humanSourceLabel,
   kindHue,
   nodeMatchesFilter,
-  statusLabelEs,
+  nodeStatusLabelEs,
   type GraphFilterId,
   type NetNode,
 } from "@/lib/case-decision-graph";
@@ -105,7 +106,26 @@ function linkEnds(l: SimLink, byId: Map<string, SimNode>): { a: SimNode; b: SimN
 export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
   const companion = variant === "companion";
   const graph = useMemo(() => buildNeuralCaseGraph(caseData), [caseData]);
-  const [filter, setFilter] = useState<GraphFilterId>("all");
+  const sealed = ["approved", "published"].includes(String(caseData?.case_status || ""));
+  const hasTriz = graph.nodes.some((n) => n.visible && (n.kind === "triz" || n.kind === "motor" || n.id === "lens:resolver"));
+  const hasPhenNodes = graph.nodes.some((n) => n.visible && ["epoche", "lens", "phenomenon", "kill"].includes(n.kind));
+  const availableFilters = useMemo(() => {
+    return GRAPH_FILTERS.filter((f) => {
+      if (f.id === "all") return true;
+      if (f.id === "triz") return hasTriz;
+      if (f.id === "metodo") {
+        // Método DX: G01–G09 o clúster fenomenológico
+        return (
+          hasPhenNodes
+          || graph.nodes.some((n) => n.visible && (n.id.startsWith("design:") || n.layerName === "Método DX"))
+        );
+      }
+      return graph.nodes.some((n) => n.visible && nodeMatchesFilter(n, f.id));
+    });
+  }, [graph.nodes, hasTriz, hasPhenNodes]);
+
+  const defaultFilter: GraphFilterId = sealed ? "pipeline" : "all";
+  const [filter, setFilter] = useState<GraphFilterId>(defaultFilter);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(graph.cursorId);
   const [tick, setTick] = useState(0);
@@ -118,6 +138,12 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
   const viewRef = useRef(view);
   const dragPan = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const fitAfterLayout = useRef(true);
+
+  useEffect(() => {
+    if (!availableFilters.some((f) => f.id === filter)) {
+      setFilter(availableFilters[0]?.id ?? "all");
+    }
+  }, [availableFilters, filter]);
 
   const filteredNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -135,6 +161,13 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
     });
   }, [graph.nodes, filter, query]);
 
+  const emptyFilterHint =
+    filter === "triz"
+      ? "TRIZ solo aparece si nombraste fenómeno y salieron contradicciones. Este caso cerró el ciclo Pro sin ese enriquecimiento — usá Síntesis o Método DX."
+      : filter === "metodo" && !hasPhenNodes
+        ? "Método DX muestra agentes G01–G09 del instrumento. Si no ves nodos, el diseño aún no dejó stages en este caso."
+        : "No hay nodos en este filtro para este caso.";
+
   const nodeIdsKey = useMemo(() => filteredNodes.map((n) => n.id).join(","), [filteredNodes]);
   const layoutKey = useMemo(
     () => `${filter}|${query}|${size.w}x${size.h}|${nodeIdsKey}`,
@@ -148,9 +181,14 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
   useEffect(() => {
     if (!section) return;
     const next = SECTION_FILTER[section] ?? "all";
-    setFilter(next);
+    // No forzar un filtro vacío (ej. TRIZ sin fenómeno).
+    if (availableFilters.some((f) => f.id === next)) {
+      setFilter(next);
+    } else {
+      setFilter(sealed ? "pipeline" : "all");
+    }
     fitAfterLayout.current = true;
-  }, [section]);
+  }, [section, availableFilters, sealed]);
 
   const filteredIds = useMemo(() => new Set(filteredNodes.map((n) => n.id)), [filteredNodes]);
 
@@ -446,7 +484,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                 letterSpacing: "0.1em",
               }}
             >
-              RED DEL CASO
+              ARQUITECTURA DX
             </p>
             <p
               style={{
@@ -461,7 +499,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
               {graph.stats.clientName}
             </p>
             <p style={{ margin: "4px 0 0", fontSize: 12, color: "#706f69" }}>
-              {graph.phaseLabel} · {pct}% · {filteredNodes.length} nodos · {simLinks.current.length} vínculos
+              {graph.phaseLabel} · {pct}% · {filteredNodes.length} nodos · clic = qué pasó / por qué
             </p>
           </div>
           {!companion && (
@@ -518,7 +556,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
         </div>
 
         <div style={{ display: "flex", gap: 0, flexWrap: "wrap", border: "1px solid rgba(23,23,23,0.1)" }}>
-          {GRAPH_FILTERS.map((f) => {
+          {availableFilters.map((f) => {
             const on = filter === f.id;
             return (
               <button
@@ -620,7 +658,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                       color: "#706f69",
                     }}
                   >
-                    {familyLabel(n.kind)} · {statusLabelEs(n.status)}
+                    {familyLabel(n.kind)} · {nodeStatusLabelEs(n)}
                   </span>
                 </button>
               );
@@ -646,6 +684,34 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
             onPointerUp={onBgUp}
             onPointerCancel={onBgUp}
           >
+            {filteredNodes.length === 0 && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 24,
+                  display: "grid",
+                  placeItems: "center",
+                  pointerEvents: "none",
+                  zIndex: 2,
+                }}
+              >
+                <p
+                  style={{
+                    margin: 0,
+                    maxWidth: 360,
+                    textAlign: "center",
+                    fontSize: 13,
+                    lineHeight: 1.5,
+                    color: "#54534d",
+                    background: "rgba(255,255,255,0.92)",
+                    border: "1px solid rgba(23,23,23,0.1)",
+                    padding: "16px 18px",
+                  }}
+                >
+                  {emptyFilterHint}
+                </p>
+              </div>
+            )}
             <svg
               width="100%"
               height="100%"
@@ -776,13 +842,15 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
             </p>
           </div>
 
-          {selected && (
+          {selected && (() => {
+            const dx = dxExplain(selected);
+            return (
             <div
               style={{
                 borderTop: "1px solid rgba(23,23,23,0.1)",
                 background: "#fff",
                 padding: companion ? "12px 14px" : "14px 16px",
-                maxHeight: companion ? 160 : 200,
+                maxHeight: companion ? 220 : 280,
                 overflow: "auto",
               }}
             >
@@ -796,7 +864,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                     letterSpacing: "0.06em",
                   }}
                 >
-                  {selected.layerName} · {familyLabel(selected.kind)} · {statusLabelEs(selected.status)}
+                  {dx.layer} · {nodeStatusLabelEs(selected)}
                 </p>
                 <button
                   type="button"
@@ -825,12 +893,59 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
               >
                 {selected.label}
               </h3>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "#171717", lineHeight: 1.5 }}>{selected.detail}</p>
+
+              {dx.items && dx.items.length > 0 ? (
+                <>
+                  <p style={{ margin: "12px 0 0", fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", letterSpacing: "0.06em" }}>
+                    EN ESTE CASO
+                  </p>
+                  <p style={{ margin: "4px 0 8px", fontSize: 12, color: "#706f69", lineHeight: 1.4 }}>{dx.what}</p>
+                  <ol style={{ margin: 0, padding: "0 0 0 18px", display: "grid", gap: 8 }}>
+                    {dx.items.map((item, i) => (
+                      <li key={i} style={{ fontSize: 13, color: "#171717", lineHeight: 1.45 }}>
+                        {typeof item === "string" || typeof item === "number"
+                          ? item
+                          : item == null
+                            ? "—"
+                            : JSON.stringify(item)}
+                      </li>
+                    ))}
+                  </ol>
+                  {dx.why ? (
+                    <p style={{ margin: "12px 0 0", fontSize: 12, color: "#54534d", lineHeight: 1.45 }}>
+                      {dx.why}
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <p style={{ margin: "10px 0 0", fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", letterSpacing: "0.06em" }}>
+                    EN ESTE CASO
+                  </p>
+                  <p style={{ margin: "4px 0 0", fontSize: 13, color: "#171717", lineHeight: 1.5 }}>{dx.what || selected.detail}</p>
+                  {dx.why && dx.why !== selected.detail ? (
+                    <p style={{ margin: "10px 0 0", fontSize: 12, color: "#54534d", lineHeight: 1.45 }}>{dx.why}</p>
+                  ) : null}
+                </>
+              )}
+
+              {(selected.meta?.tokens != null || selected.meta?.latency_ms != null || selected.meta?.model) && (
+                <p style={{ margin: "10px 0 0", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
+                  {[
+                    selected.meta.model ? `modelo ${selected.meta.model}` : null,
+                    selected.meta.tokens != null ? `${selected.meta.tokens} tok` : null,
+                    selected.meta.latency_ms != null ? `${Math.round(Number(selected.meta.latency_ms) / 1000)}s` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
               <p style={{ margin: "8px 0 0", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
                 Origen · {humanSourceLabel(selected.source)}
               </p>
             </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 

@@ -373,15 +373,45 @@ async def run_phenomenon_analysis(
 
 
 def phenomenon_analysis_for_detail(payload: dict | None) -> dict | None:
-    """Vista resumida para API/UI."""
+    """Vista resumida para API/UI — incluye núcleo Dx (epojé / TRIZ / motor)."""
     raw = (payload or {}).get("phenomenon_analysis")
     if not raw or not isinstance(raw, dict):
         return None
     summary = raw.get("summary") or build_summary(raw)
+    p02 = raw.get("p02_epoche") or {}
+    p03 = raw.get("p03_convergence") or {}
+    p04 = raw.get("p04_contradiction") or {}
+    p05 = raw.get("p05_localization") or {}
+    p06 = raw.get("p06_kill_critic") or {}
+    motor = p04.get("resolution_motor") or {}
     return {
         "status": raw.get("status"),
         "version": raw.get("version"),
         "updated_at": raw.get("updated_at"),
         "summary": summary,
         "stages": raw.get("stages") or [],
+        # Núcleo Dx para pestañas Fenómeno / Resolución
+        "epoche": {
+            "suspended_diagnoses": p02.get("suspended_diagnoses") or p02.get("false_diagnoses") or [],
+            "summary": p02.get("summary") or p02.get("epoche_summary"),
+        },
+        "convergence": {
+            "phenomenon_named": p03.get("phenomenon_named") or summary.get("phenomenon_named"),
+            "summary": p03.get("convergence_summary") or summary.get("convergence_summary"),
+            "lenses": p03.get("lenses_used") or p03.get("lenses") or [],
+        },
+        "contradiction": {
+            "technical": p04.get("technical_contradiction") or p04.get("technical"),
+            "physical": p04.get("physical_contradiction") or p04.get("physical"),
+            "motor_name": motor.get("name") or summary.get("resolution_motor"),
+            "motor_rule": motor.get("rule") or summary.get("resolution_rule"),
+        },
+        "localization": {
+            "hinge_question": p05.get("hinge_question") or summary.get("hinge_question"),
+            "subsystems": p05.get("subsystems") or [],
+        },
+        "kill_critic": {
+            "gates_passed": p06.get("gates_passed", summary.get("gates_passed")),
+            "blocking_reasons": p06.get("blocking_reasons") or summary.get("blocking_reasons") or [],
+        },
     }

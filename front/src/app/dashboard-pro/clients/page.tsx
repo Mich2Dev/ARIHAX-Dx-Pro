@@ -7,15 +7,10 @@ import { useRouter } from "next/navigation";
 import { apiPro } from "@/lib/api-pro";
 import { formatDate } from "@/lib/utils";
 import { Loader2, Plus, Building2, ChevronRight } from "lucide-react";
+import { PRO_STATUS_COLOR, PRO_STATUS_LABEL } from "@/config/theme";
 
-const S_COLOR: Record<string, string> = {
-  draft: "#706f69", running: "#243c4f", review_ready: "#9b6d4d",
-  approved: "#56624b", published: "#56624b", rejected: "#8b3a3a",
-};
-const S_LABEL: Record<string, string> = {
-  draft: "Borrador", running: "Ejecutando", review_ready: "En revisión",
-  approved: "Aprobado", published: "Publicado", rejected: "Rechazado",
-};
+const S_COLOR = PRO_STATUS_COLOR;
+const S_LABEL = PRO_STATUS_LABEL;
 
 export default function ProClientsPage() {
   const router = useRouter();

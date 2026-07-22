@@ -17,16 +17,19 @@ CONTEXTO DEL CASO (OBLIGATORIO — no te desvíes):
 - Praxis del sector: {g04_cartografo}
 
 REGLAS CRÍTICAS:
-- El process_name y TODAS las actividades deben describir el subproceso del cliente (síntoma/incidentes DDF).
-- PROHIBIDO modelar procesos genéricos ajenos: vacaciones, onboarding, solicitudes de crédito, etc., salvo que el síntoma lo mencione.
+- El process_name DEBE nombrar el subproceso del cliente (usa palabras de: {subprocess}).
+- TODAS las actividades deben describir ese subproceso (síntoma/incidentes DDF), no un proceso genérico.
+- PROHIBIDO modelar procesos ajenos: vacaciones, onboarding, solicitudes de crédito, RRHH genérico, etc., salvo que el síntoma lo mencione.
 - Toda la salida en ESPAÑOL.
+{coherence_retry_note}
 
 INSTRUCCIONES:
-1. Diseña el proceso AS-IS con exactamente 15-20 actividades.
+1. Diseña el proceso AS-IS con exactamente 15-20 actividades ancladas al síntoma.
 2. Identifica los actores (pools/lanes) del proceso.
 3. Marca los puntos de decisión (gateways).
 4. Identifica los cuellos de botella visibles en el flujo.
 5. Marca las actividades críticas (las que más impactan el resultado).
+6. En process_name y en ≥4 activities.name, reutiliza términos del subproceso/síntoma.
 
 Responde ÚNICAMENTE en JSON:
 {

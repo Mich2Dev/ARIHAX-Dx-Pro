@@ -52,9 +52,25 @@ export function ProStep3Review({
         <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 500, color: "#171717", fontFamily: "Cormorant Garamond, serif" }}>
           Revisión y envío
         </h2>
-        <p style={{ margin: "6px 0 0", fontSize: "13px", color: "#706f69" }}>
-          Confirma los datos antes de iniciar el ciclo de fusión gobernado.
+        <p style={{ margin: "6px 0 0", fontSize: "13px", color: "#706f69", lineHeight: 1.5 }}>
+          Última lectura antes de que el sistema corra Fenómeno → Campo → Síntesis. Si el síntoma o la hipótesis están flojos, volvé atrás.
         </p>
+      </div>
+
+      <div style={{
+        marginBottom: 16,
+        padding: "14px 16px",
+        border: "1px solid rgba(36,60,79,0.25)",
+        background: "rgba(36,60,79,0.04)",
+      }}>
+        <p style={{ margin: "0 0 8px", fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#243c4f", letterSpacing: "0.06em" }}>
+          CHECKLIST RÁPIDO
+        </p>
+        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "#54534d", lineHeight: 1.55 }}>
+          <li>Síntoma nombra un <b>proceso concreto</b> (no «comunicación»).</li>
+          <li>≥ 1 hipótesis con <b>incidente vivido</b>.</li>
+          <li>Tras enviar: esperá Fenómeno → leé Resolución → llená Campo → Sello → Documentos.</li>
+        </ul>
       </div>
 
       {/* Empresa */}
@@ -144,10 +160,13 @@ export function ProStep3Review({
         >
           {isSubmitting
             ? <><Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> Iniciando ciclo...</>
-            : <><Check size={13} /> Iniciar diagnóstico Pro</>
+            : <><Check size={13} /> Crear caso e iniciar Fenómeno</>
           }
         </button>
       </div>
+      <p style={{ margin: "12px 0 0", fontSize: 12, color: "#706f69", lineHeight: 1.45, textAlign: "right" }}>
+        Al crear: el sistema arma el instrumento y nombra el fenómeno. Vos no escribís el DX a mano en este paso.
+      </p>
     </div>
   );
 }

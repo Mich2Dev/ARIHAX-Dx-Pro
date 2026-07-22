@@ -698,7 +698,7 @@ def _sec3(md_text: str, s: dict) -> list:
         if tbl:
             elems.append(Spacer(1, 0.1 * cm))
             elems.append(tbl)
-    return elems
+        return elems
 
 
 # ── Seccion 4: Hallazgos ──────────────────────────────────────────────────────

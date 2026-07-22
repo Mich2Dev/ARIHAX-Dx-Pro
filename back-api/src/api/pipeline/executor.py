@@ -203,34 +203,44 @@ def _is_retryable_llm_output_error(exc: PipelineStageFailureError) -> bool:
 
 
 def _parse_json(raw: str) -> dict:
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
+    def _try_load(text: str) -> dict | None:
+        for variant in (
+            text,
+            re.sub(r",\s*([}\]])", r"\1", text),  # trailing commas
+        ):
+            try:
+                parsed = json.loads(variant)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+        return None
+
+    loaded = _try_load(raw)
+    if loaded is not None:
+        return loaded
 
     stripped = re.sub(r"^```(?:json)?\s*", "", raw.strip(), flags=re.IGNORECASE)
     stripped = re.sub(r"\s*```$", "", stripped.strip())
-    try:
-        return json.loads(stripped)
-    except json.JSONDecodeError:
-        pass
+    loaded = _try_load(stripped)
+    if loaded is not None:
+        return loaded
 
     start = raw.find("{")
     end = raw.rfind("}")
     if start != -1 and end != -1 and end > start:
         candidate = raw[start : end + 1]
-        try:
-            return json.loads(candidate)
-        except json.JSONDecodeError:
-            pass
+        loaded = _try_load(candidate)
+        if loaded is not None:
+            return loaded
 
     if start != -1:
         candidate = raw[start:]
         for trim in range(0, min(500, len(candidate)), 10):
-            try:
-                return json.loads(candidate[: len(candidate) - trim] if trim > 0 else candidate)
-            except json.JSONDecodeError:
-                continue
+            chunk = candidate[: len(candidate) - trim] if trim > 0 else candidate
+            loaded = _try_load(chunk)
+            if loaded is not None:
+                return loaded
 
         repaired = _repair_truncated_json(candidate)
         if repaired is not None:

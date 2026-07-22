@@ -1,15 +1,21 @@
 """
-Router Pro — flujo completo con encuesta adaptativa multi-rater.
+Router Pro — flujo Dx: fenómeno nombrado + resolución, no solo encuesta+PDF.
 
-Flujo:
-  1. POST /pro/cases          → crea caso + genera banco de preguntas → estado: survey_open
-  2. GET  /pro/survey/{token} → encuesta pública (sin auth)
-  3. POST /pro/survey/{token}/submit → respuesta de participante
-  4. POST /pro/cases/{id}/run → consultor lanza diagnóstico con respuestas reales → estado: running
-  5. GET  /pro/cases/{id}     → polling (running → review_pending)
-  6. POST /pro/cases/{id}/approval → HIL approve/reject
-  7. POST /pro/cases/{id}/generate-deliverables → genera PDF/DOCX/MD post-aprobación
-  8. GET  /pro/cases/{id}/download/{target} → descarga
+Happy path (automático salvo Campo y Sello):
+  1. POST /pro/cases → designing (G01–G09) → naming (P01–P07 automático) → survey_open
+  2. GET  /pro/survey/{token} → encuesta pública (sin auth) — solo tras fenómeno nombrado
+  3. POST /pro/survey/{token}/submit → al llegar a min_responses arranca síntesis sola
+  4. GET  /pro/cases/{id} → polling (running → review_pending)
+  5. POST /pro/cases/{id}/approval → HIL approve/reject (única decisión obligatoria)
+  6. POST /pro/cases/{id}/generate-deliverables → PDF/DOCX/MD post-aprobación
+  7. GET  /pro/cases/{id}/download/{target} → descarga
+
+El análisis de fenómeno (epojé → 7 puntas → TRIZ → kill critic) es obligatorio
+antes de Campo. POST /analyze queda para re-análisis tras naming_failed.
+
+Recuperación:
+  - POST /pro/cases/{id}/recover → redesign G01–G09 (+ naming) en el mismo caso/token
+  - POST /pro/cases/{id}/run → reanuda síntesis (manual si auto-start no disparó)
 """
 from __future__ import annotations
 
@@ -57,7 +63,7 @@ def _pro_survey_roles(session: ProSurveySession) -> list[str]:
 
 
 def _case_pipeline_error(case: ProCase) -> str | None:
-    if case.case_status != "error":
+    if case.case_status not in {"error", "design_failed", "synthesis_failed"}:
         return None
     fusion = case.fusion_result if isinstance(case.fusion_result, dict) else {}
     if fusion.get("error"):
@@ -77,11 +83,19 @@ def _case_operational_next_step(case: ProCase, survey_info: dict | None) -> str:
     if status == "draft":
         return "Complete el wizard y cree el caso."
     if status == "designing":
-        return "Espere a que termine la arquitectura del instrumento (agentes G09)."
+        return "Método en curso: construyendo el instrumento (G01–G09). Luego el sistema nombra el fenómeno solo."
+    if status == "design_recovering":
+        return "Recuperando arquitectura: se redesplega G01–G09 (+ fenómeno) en el mismo caso y token."
+    if status == "design_failed":
+        return "Método detenido. Pulse Recuperar arquitectura — mismo caso y token; no cree otro caso."
+    if status == "naming":
+        return "Nombrando el fenómeno (epojé → 7 puntas → TRIZ → kill critic). Campo se abre al terminar."
+    if status == "naming_failed":
+        return "No se pudo nombrar el fenómeno. Pulse Analizar fenómeno para reintentar — Campo no abre sin eso."
+    if status == "synthesis_failed":
+        return "La síntesis se detuvo. Puede reanudarla conservando el campo y las respuestas."
     if status == "error":
-        if survey_info and survey_info.get("status") == "error":
-            return "La arquitectura falló: el enlace de encuesta no funcionará. Cree un caso nuevo con el mismo cliente."
-        return "El diagnóstico falló en el pipeline. Revise el error abajo; puede crear un caso nuevo si el síntoma es muy extenso."
+        return "El pipeline se detuvo. Revise la fase reportada antes de reintentar."
     if status == "survey_open":
         rc = (survey_info or {}).get("responses_count", 0)
         mr = (survey_info or {}).get("min_responses", 3)
@@ -89,14 +103,14 @@ def _case_operational_next_step(case: ProCase, survey_info: dict | None) -> str:
         labels = (survey_info or {}).get("role_labels") or []
         if mode == "single_rater":
             if rc < mr:
-                return f"Comparta el enlace con el decisor. Progreso: {rc}/{mr} respuesta. Luego lance la síntesis."
-            return "Tiene la respuesta del decisor. Puede lanzar la síntesis de diagnóstico."
+                return f"Paso Campo: copie y abra el enlace de encuesta. Progreso {rc}/{mr}. Con la respuesta, la síntesis arranca sola."
+            return "Respuesta recibida. La síntesis arranca automáticamente; esta pantalla se actualiza sola."
         roles_hint = f" ({', '.join(labels)})" if labels else ""
         if rc < mr:
-            return f"Comparta el enlace con cada participante{roles_hint}. Progreso: {rc}/{mr} respuestas. Luego lance la síntesis."
-        return f"Tiene {rc}/{mr} respuestas. Puede lanzar la síntesis de diagnóstico."
+            return f"Paso Campo: comparta el enlace{roles_hint}. Progreso {rc}/{mr}. Al llegar al mínimo, la síntesis arranca sola."
+        return f"Mínimo alcanzado ({rc}/{mr}). La síntesis arranca automáticamente; esta pantalla se actualiza sola."
     if status == "running":
-        return "El sistema está procesando el diagnóstico o regenerando el informe. Esta pantalla se actualiza sola."
+        return "Paso Síntesis: el sistema está consolidando hallazgos (G10–G14). Esta pantalla se actualiza sola."
     payload = case.input_payload or {}
     phenom = payload.get("phenomenon_analysis") or {}
     if phenom.get("status") == "running":
@@ -222,6 +236,74 @@ def _case_summary(c: ProCase) -> dict:
     }
 
 
+def _synthesis_pipeline_complete(case: ProCase) -> bool:
+    """True si G10–G14 (+ IRR/scoring) están completed — sello/síntesis ya corrieron."""
+    from api.pipeline.pro_pipeline_tools import ANALYSIS_TOOLS
+
+    stages = case.pipeline_stages or []
+    by = {
+        s.get("tool_name"): s.get("status")
+        for s in stages
+        if isinstance(s, dict) and s.get("tool_name")
+    }
+    return all(by.get(tool) == "completed" for tool in ANALYSIS_TOOLS)
+
+
+def _reconcile_corrupt_case_status(case: ProCase) -> bool:
+    """
+    Auto-repara estados imposibles (p.ej. approval=approved + case_status=error
+    tras un fallo fantasma de diseño). No oculta fallos reales en curso.
+    Returns True si mutó el caso.
+    """
+    sealed_approval = case.approval_status in {"approved", "published"}
+    broken = case.case_status in {
+        "error", "design_failed", "synthesis_failed", "design_recovering", "naming_failed",
+    }
+    if not sealed_approval or not broken:
+        return False
+
+    deliverables_ok = (case.export_result or {}).get("deliverables_status") == "ready"
+    synth_ok = _synthesis_pipeline_complete(case)
+    fusion = case.fusion_result or {}
+    fusion_ok = fusion.get("outcome") in {"OK", "READY", "COMPLETE", "SUCCESS"} or bool(
+        fusion.get("executive_thesis") or fusion.get("scoring")
+    )
+
+    if not (deliverables_ok or synth_ok or fusion_ok):
+        return False
+
+    target = "published" if case.approval_status == "published" else "approved"
+    case.case_status = target
+    if case.pmel_outcome == "DENY":
+        case.pmel_outcome = "PERMIT"
+    # Limpia capa ERROR fantasma sin borrar scores/tesis.
+    if isinstance(fusion, dict) and fusion.get("outcome") == "ERROR":
+        cleaned = {k: v for k, v in fusion.items() if k not in {"error", "failure"}}
+        if cleaned.get("scoring") or cleaned.get("executive_thesis") or synth_ok:
+            cleaned["outcome"] = "OK"
+            case.fusion_result = cleaned
+    return True
+
+
+async def _persist_reconcile_if_needed(db: AsyncSession, case: ProCase) -> None:
+    if not _reconcile_corrupt_case_status(case):
+        return
+    _write_evidence(
+        db,
+        case,
+        "case_status_auto_reconciled",
+        outcome="PERMIT",
+        agent="StateGuard",
+        payload={
+            "restored_status": case.case_status,
+            "approval_status": case.approval_status,
+            "reason": "sealed_case_had_stale_pipeline_error",
+        },
+    )
+    await db.commit()
+    await db.refresh(case)
+
+
 def _case_detail(c: ProCase) -> dict:
     sessions = c.survey_sessions or []
     survey_info = None
@@ -266,9 +348,36 @@ def _case_detail(c: ProCase) -> dict:
         "survey": survey_info,
         "stages": c.pipeline_stages or [],
         "pipeline_error": pipeline_error,
+        "failure": _case_failure_detail(c),
         "next_step": _case_operational_next_step(c, survey_info),
         "phenomenon": phenomenon_analysis_for_detail(c.input_payload),
     }
+
+
+def _case_failure_detail(case: ProCase) -> dict[str, Any] | None:
+    fusion = case.fusion_result if isinstance(case.fusion_result, dict) else {}
+    failure = fusion.get("failure")
+    if isinstance(failure, dict):
+        return failure
+    failed = stages_failed(case.pipeline_stages)
+    if failed:
+        stage = failed[0]
+        tool = str(stage.get("tool_name") or "")
+        return {
+            "phase": "design" if tool in {
+                "g01_receptor", "g02_configurador", "g03_cienciometro",
+                "g04_cartografo", "g05_brechas", "g06_bpmn_architect",
+                "g07_cuellos", "g08_optimizador", "bpmn_generator",
+                "g09a_preguntas", "g09b_ramificacion", "g09c_validacion",
+            } else "synthesis",
+            "tool": tool or None,
+            "recoverable": True,
+        }
+    if case.case_status == "design_failed":
+        return {"phase": "design", "tool": None, "recoverable": True}
+    if case.case_status == "synthesis_failed":
+        return {"phase": "synthesis", "tool": None, "recoverable": True}
+    return None
 
 
 def _build_stage_outcomes(c: ProCase) -> dict:
@@ -371,17 +480,58 @@ def _compute_scores_from_responses(responses: list[ProSurveyResponse], questions
     }
 
 
+def _phenomenon_named(analysis: dict | None) -> str | None:
+    if not isinstance(analysis, dict):
+        return None
+    named = (analysis.get("summary") or {}).get("phenomenon_named")
+    if isinstance(named, str) and named.strip():
+        return named.strip()
+    return None
+
+
+async def _open_campo_if_ready(db: AsyncSession, case: ProCase) -> bool:
+    """Abre Campo solo cuando el fenómeno está nombrado y hay instrumento."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    named = _phenomenon_named((case.input_payload or {}).get("phenomenon_analysis"))
+    if not named:
+        return False
+    sessions = case.survey_sessions or []
+    survey = sessions[0] if sessions else await db.scalar(
+        select(ProSurveySession).where(ProSurveySession.case_id == case.id).limit(1)
+    )
+    if not survey:
+        return False
+    qs = survey.questions if isinstance(survey.questions, dict) else {}
+    n_q = len(qs.get("questions") or []) if isinstance(qs, dict) else 0
+    if n_q < 5 and survey.status != "open":
+        return False
+    survey.status = "open"
+    case.case_status = "survey_open"
+    flag_modified(survey, "questions")
+    return True
+
+
 async def _run_phenomenon_analysis_background(case_id: str) -> None:
-    """Ejecuta P01–P07 y persiste en input_payload.phenomenon_analysis."""
+    """Ejecuta P01–P07. Si el caso está en naming(*), abre Campo al nombrar."""
     from api.pipeline.executor import PipelineExecutor
     from api.config import settings as api_settings
     from sqlalchemy.orm.attributes import flag_modified
 
     SessionLocal = get_async_session_local()
     async with SessionLocal() as db:
-        case = await db.get(ProCase, case_id)
+        result = await db.execute(
+            select(ProCase)
+            .options(selectinload(ProCase.survey_sessions))
+            .where(ProCase.id == case_id)
+        )
+        case = result.scalar_one_or_none()
         if not case:
             return
+
+        was_naming = case.case_status in {"naming", "naming_failed", "designing", "design_recovering"}
+        if case.case_status in {"naming_failed", "designing", "design_recovering"}:
+            case.case_status = "naming"
 
         payload = dict(case.input_payload or {})
         payload["phenomenon_analysis"] = {
@@ -405,14 +555,27 @@ async def _run_phenomenon_analysis_background(case_id: str) -> None:
             payload["phenomenon_analysis"] = analysis
             case.input_payload = payload
             flag_modified(case, "input_payload")
+
+            named = _phenomenon_named(analysis)
+            gates = (analysis.get("summary") or {}).get("gates_passed")
             _write_evidence(
                 db, case, "phenomenon_analysis_completed",
-                outcome="PERMIT" if analysis.get("summary", {}).get("gates_passed") else "DENY",
+                outcome="PERMIT" if gates else "DENY",
                 payload={
-                    "phenomenon_named": (analysis.get("summary") or {}).get("phenomenon_named"),
-                    "gates_passed": (analysis.get("summary") or {}).get("gates_passed"),
+                    "phenomenon_named": named,
+                    "gates_passed": gates,
                 },
             )
+
+            # Flujo Dx: naming obligatorio antes de Campo
+            if was_naming or case.case_status == "naming":
+                if named:
+                    opened = await _open_campo_if_ready(db, case)
+                    if not opened:
+                        case.case_status = "naming"
+                else:
+                    case.case_status = "naming_failed"
+
             await db.commit()
         except Exception as exc:
             payload = dict(case.input_payload or {})
@@ -422,12 +585,93 @@ async def _run_phenomenon_analysis_background(case_id: str) -> None:
             payload["phenomenon_analysis"] = phen
             case.input_payload = payload
             flag_modified(case, "input_payload")
+            if was_naming or case.case_status == "naming":
+                case.case_status = "naming_failed"
             _write_evidence(
                 db, case, "phenomenon_analysis_failed",
                 outcome="DENY",
                 payload={"error": str(exc)[:240]},
             )
             await db.commit()
+
+
+async def _name_phenomenon_then_open_campo(
+    db: AsyncSession,
+    case: ProCase,
+    survey: ProSurveySession,
+    *,
+    log,
+) -> None:
+    """Tras G01–G09: nombra fenómeno y solo entonces abre Campo."""
+    from api.pipeline.executor import PipelineExecutor
+    from api.config import settings as api_settings
+    from sqlalchemy.orm.attributes import flag_modified
+
+    case.case_status = "naming"
+    survey.status = "designing"
+    payload = dict(case.input_payload or {})
+    payload["phenomenon_analysis"] = {
+        "version": "1.0",
+        "status": "running",
+        "stages": [],
+    }
+    case.input_payload = payload
+    flag_modified(case, "input_payload")
+    _write_evidence(db, case, "phenomenon_analysis_started", outcome="PERMIT", agent="P01-P07")
+    await db.commit()
+    log.info("Naming phenomenon (P01-P07) for case %s", case.id)
+
+    try:
+        executor = PipelineExecutor(api_settings)
+        analysis = await run_phenomenon_analysis(
+            executor,
+            client_name=case.client_name,
+            domain=case.domain,
+            input_payload=case.input_payload,
+        )
+        payload = dict(case.input_payload or {})
+        payload["phenomenon_analysis"] = analysis
+        case.input_payload = payload
+        flag_modified(case, "input_payload")
+
+        named = _phenomenon_named(analysis)
+        gates = (analysis.get("summary") or {}).get("gates_passed")
+        _write_evidence(
+            db, case, "phenomenon_analysis_completed",
+            outcome="PERMIT" if gates else "DENY",
+            agent="P01-P07",
+            payload={"phenomenon_named": named, "gates_passed": gates},
+        )
+
+        if not named:
+            case.case_status = "naming_failed"
+            survey.status = "designing"
+            await db.commit()
+            log.error("Phenomenon naming produced no name for case %s", case.id)
+            return
+
+        survey.status = "open"
+        case.case_status = "survey_open"
+        await db.commit()
+        log.info("Phenomenon named + Campo abierto for case %s: %s", case.id, named)
+    except Exception as exc:
+        payload = dict(case.input_payload or {})
+        phen = payload.get("phenomenon_analysis") or {}
+        phen["status"] = "failed"
+        phen["error"] = str(exc)[:500]
+        payload["phenomenon_analysis"] = phen
+        case.input_payload = payload
+        flag_modified(case, "input_payload")
+        case.case_status = "naming_failed"
+        survey.status = "designing"
+        _write_evidence(
+            db, case, "phenomenon_analysis_failed",
+            outcome="DENY",
+            agent="P01-P07",
+            payload={"error": str(exc)[:240]},
+        )
+        await db.commit()
+        log.error("Phenomenon naming failed for %s: %s", case.id, exc)
 
 
 async def _regenerate_report_background(case_id: str) -> None:
@@ -527,6 +771,8 @@ async def _run_diagnostic_background(case_id: str) -> None:
     from api.config import settings as api_settings
     from api.pipeline.pro_pipeline_tools import (
         ANALYSIS_TOOLS,
+        RESEARCH_DESIGN_TOOLS,
+        SURVEY_TOOLS,
         build_pro_context,
         extract_stage_outputs,
         make_stage_list,
@@ -597,19 +843,51 @@ async def _run_diagnostic_background(case_id: str) -> None:
 
             executor = PipelineExecutor(api_settings)
 
-            # Conservar stages de diseño; añadir análisis
-            analysis_stages = make_stage_list(ANALYSIS_TOOLS, start_id=len(existing_stages))
-            stages = existing_stages + analysis_stages
+            async def checkpoint(updated_stages: list[dict], _stage: dict) -> None:
+                case.pipeline_stages = [dict(item) for item in updated_stages]
+                flag_modified(case, "pipeline_stages")
+                await db.commit()
+
+            # Conservar diseño/campo y etapas de análisis ya OK; retomar desde la primera incompleta.
+            design_set = set(RESEARCH_DESIGN_TOOLS + SURVEY_TOOLS)
+            analysis_set = set(ANALYSIS_TOOLS)
+            kept_stages: list[dict] = []
+            resume_tools = list(ANALYSIS_TOOLS)
+            for stage in existing_stages:
+                tool = stage.get("tool_name")
+                if tool in design_set:
+                    kept_stages.append(stage)
+                    continue
+                if tool not in analysis_set:
+                    continue
+                if stage.get("status") == "completed":
+                    kept_stages.append(stage)
+                    if tool in resume_tools:
+                        resume_tools = resume_tools[resume_tools.index(tool) + 1 :]
+                    continue
+                if tool in resume_tools:
+                    resume_tools = resume_tools[resume_tools.index(tool) :]
+                break
+
+            merge_outputs_into_context(context, extract_stage_outputs(kept_stages))
+
+            if not resume_tools:
+                resume_tools = list(ANALYSIS_TOOLS)
+                kept_stages = [s for s in kept_stages if s.get("tool_name") in design_set]
+
+            analysis_stages = make_stage_list(resume_tools, start_id=len(kept_stages))
+            stages = kept_stages + analysis_stages
             case.pipeline_stages = stages
             flag_modified(case, "pipeline_stages")
             await db.commit()
 
             tool_results, stages = await run_tool_chain(
                 executor,
-                ANALYSIS_TOOLS,
+                resume_tools,
                 context,
                 stages,
-                stage_offset=len(existing_stages),
+                stage_offset=len(kept_stages),
+                checkpoint=checkpoint,
             )
             assert_pipeline_stages_ok(stages, ANALYSIS_TOOLS)
             case.pipeline_stages = list(stages)
@@ -759,16 +1037,25 @@ async def _run_diagnostic_background(case_id: str) -> None:
                            agent="GeminiPipeline", payload={"tools_run": all_tools, "responses": len(all_responses)})
 
         except Exception as exc:
-            case.case_status = "error"
+            failed = stages_failed(case.pipeline_stages)
+            failed_tool = failed[0].get("tool_name") if failed else None
+            failure = {
+                "phase": "synthesis",
+                "tool": failed_tool,
+                "recoverable": True,
+                "error": str(exc)[:800],
+                "failed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            case.case_status = "synthesis_failed"
             case.pmel_outcome = "DENY"
             case.approval_status = "draft"
-            case.fusion_result = {"outcome": "ERROR", "error": str(exc)}
+            case.fusion_result = {"outcome": "ERROR", "error": str(exc), "failure": failure}
             _write_evidence(
                 db,
                 case,
                 "diagnostic_error",
                 outcome="DENY",
-                payload={"error": str(exc), "policy": "fail_closed_no_mock"},
+                payload={"error": str(exc), "policy": "fail_closed_no_mock", **failure},
             )
 
         await db.commit()
@@ -792,7 +1079,7 @@ def _pipeline_failure_detail(case: ProCase) -> dict[str, Any] | None:
 
 
 def _block_if_pipeline_compromised(case: ProCase, action: str) -> None:
-    if case.case_status == "error":
+    if case.case_status in {"error", "design_failed", "synthesis_failed"}:
         raise HTTPException(
             status_code=409,
             detail={
@@ -818,10 +1105,42 @@ async def _mark_case_pipeline_error(
     error: str,
     *,
     agent: str = "Pipeline",
+    phase: str = "design",
 ) -> None:
-    case.case_status = "error"
+    # Nunca degradar un caso ya sellado (evita error fantasma sobre approved).
+    if case.approval_status in {"approved", "published"} or case.case_status in {"approved", "published"}:
+        _write_evidence(
+            db,
+            case,
+            "pipeline_error_ignored_sealed",
+            outcome="PERMIT",
+            agent=agent,
+            payload={
+                "error": error[:400],
+                "phase": phase,
+                "kept_status": case.case_status,
+                "approval_status": case.approval_status,
+            },
+        )
+        return
+
+    failed = stages_failed(case.pipeline_stages)
+    failed_tool = failed[0].get("tool_name") if failed else None
+    failure = {
+        "phase": phase,
+        "tool": failed_tool,
+        "recoverable": True,
+        "error": error[:800],
+        "failed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    case.case_status = "design_failed" if phase == "design" else "synthesis_failed"
     case.pmel_outcome = "DENY"
     case.approval_status = "draft"
+    case.fusion_result = {
+        "outcome": "ERROR",
+        "error": error,
+        "failure": failure,
+    }
     if survey is not None:
         survey.status = "error"
     _write_evidence(
@@ -830,7 +1149,7 @@ async def _mark_case_pipeline_error(
         "pipeline_failed",
         outcome="DENY",
         agent=agent,
-        payload={"error": error, "policy": "fail_closed_no_mock"},
+        payload={"error": error, "policy": "fail_closed_no_mock", **failure},
     )
 
 
@@ -1018,6 +1337,15 @@ async def _generate_survey_background(case_id: str, survey_id: str, body_dict: d
 
                 executor = PipelineExecutor(api_settings)
 
+                async def checkpoint(updated_stages: list[dict], stage: dict) -> None:
+                    case.pipeline_stages = [dict(item) for item in updated_stages]
+                    flag_modified(case, "pipeline_stages")
+                    await db.commit()
+                    _log.info(
+                        "Checkpoint %s=%s persisted for case %s",
+                        stage.get("tool_name"), stage.get("status"), case_id,
+                    )
+
                 context = build_pro_context(
                     client_name=body_dict.get("client_name", ""),
                     domain=body_dict.get("domain", ""),
@@ -1035,6 +1363,7 @@ async def _generate_survey_background(case_id: str, survey_id: str, body_dict: d
 
                 _, research_stages = await run_tool_chain(
                     executor, RESEARCH_DESIGN_TOOLS, context, research_stages, stage_offset=0,
+                    checkpoint=checkpoint,
                 )
                 assert_pipeline_stages_ok(research_stages, RESEARCH_DESIGN_TOOLS)
 
@@ -1062,6 +1391,7 @@ async def _generate_survey_background(case_id: str, survey_id: str, body_dict: d
                     stages,
                     stage_offset=len(research_stages),
                     default_timeout=120.0,
+                    checkpoint=checkpoint,
                 )
                 assert_pipeline_stages_ok(stages, RESEARCH_DESIGN_TOOLS + SURVEY_TOOLS)
 
@@ -1090,10 +1420,10 @@ async def _generate_survey_background(case_id: str, survey_id: str, body_dict: d
 
                 survey.questions = questions_final
                 survey.branching = branching_final
-                survey.status = "open"
-                case.case_status = "survey_open"
+                # No abrir Campo aún: primero nombrar fenómeno (obligatorio en Dx).
                 await db.commit()
-                _log.info("Background survey generation COMPLETED for case_id=%s", case_id)
+                await _name_phenomenon_then_open_campo(db, case, survey, log=_log)
+                _log.info("Background design+naming COMPLETED for case_id=%s status=%s", case_id, case.case_status)
 
             except Exception as e:
                 _log.error("Survey pipeline failed for %s: %s", case_id, e)
@@ -1101,7 +1431,9 @@ async def _generate_survey_background(case_id: str, survey_id: str, body_dict: d
                 case = await db.get(ProCase, case_id)
                 survey = await db.get(ProSurveySession, survey_id)
                 if case and survey:
-                    await _mark_case_pipeline_error(db, case, survey, str(e), agent="G09")
+                    await _mark_case_pipeline_error(
+                        db, case, survey, str(e), agent="G01-G09", phase="design",
+                    )
                     await db.commit()
 
     except Exception as fatal_err:
@@ -1127,7 +1459,115 @@ async def get_case(
     case = result.scalar_one_or_none()
     if not case:
         raise HTTPException(status_code=404, detail="Caso no encontrado")
+    await _persist_reconcile_if_needed(db, case)
     return _case_detail(case)
+
+
+@router.post("/cases/{case_id}/recover", status_code=202)
+async def recover_case_design(
+    case_id: str,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict:
+    """Reanuda G01–G09 sobre el mismo caso y conserva el token de encuesta."""
+    from api.pipeline.pro_pipeline_tools import (
+        RESEARCH_DESIGN_TOOLS,
+        SURVEY_TOOLS,
+        make_stage_list,
+    )
+    from sqlalchemy.orm.attributes import flag_modified
+
+    result = await db.execute(
+        select(ProCase)
+        .options(selectinload(ProCase.survey_sessions).selectinload(ProSurveySession.responses))
+        .where(ProCase.id == case_id)
+        .with_for_update()
+    )
+    case = result.scalar_one_or_none()
+    if not case:
+        raise HTTPException(status_code=404, detail="Caso no encontrado")
+    if case.case_status in {"designing", "design_recovering", "running"}:
+        raise HTTPException(status_code=409, detail="El caso ya tiene una ejecución en curso.")
+    if case.approval_status in {"approved", "published"} or case.case_status in {"approved", "published"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Caso sellado: no se recupera arquitectura. Usá Documentos / regenerar informe si hace falta.",
+        )
+
+    failure = _case_failure_detail(case)
+    survey = (case.survey_sessions or [])[-1] if case.survey_sessions else None
+    legacy_design_failure = (
+        case.case_status == "error"
+        and survey is not None
+        and survey.status == "error"
+        and not (survey.questions or {}).get("questions")
+    )
+    if not legacy_design_failure and (
+        not failure or failure.get("phase") != "design" or not failure.get("recoverable", True)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Este caso no tiene una falla recuperable de arquitectura.",
+        )
+    if survey is None:
+        raise HTTPException(status_code=409, detail="El caso no tiene sesión de encuesta para recuperar.")
+    if survey.responses_count or survey.responses:
+        raise HTTPException(
+            status_code=409,
+            detail="La encuesta ya tiene respuestas; no se puede reemplazar su instrumento.",
+        )
+
+    recovery_id = f"recover-{uuid.uuid4().hex[:12]}"
+    payload = dict(case.input_payload or {})
+    # Solo se regenera G01–G09; intake, consentimiento y fenómeno se conservan.
+    payload.pop("research_design", None)
+    for tool in RESEARCH_DESIGN_TOOLS + SURVEY_TOOLS:
+        payload.pop(tool, None)
+    payload["recovery"] = {
+        "id": recovery_id,
+        "phase": "design",
+        "attempt": int((payload.get("recovery") or {}).get("attempt") or 0) + 1,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "source_failure": failure or {"phase": "design", "legacy": True},
+    }
+    case.input_payload = payload
+    case.pipeline_stages = make_stage_list(RESEARCH_DESIGN_TOOLS + SURVEY_TOOLS)
+    case.case_status = "design_recovering"
+    case.pmel_outcome = "PENDING"
+    case.approval_status = "draft"
+    case.fusion_result = {}
+    survey.status = "designing"
+    survey.questions = {}
+    survey.branching = None
+    survey.closed_at = None
+    flag_modified(case, "input_payload")
+    flag_modified(case, "pipeline_stages")
+    _write_evidence(
+        db,
+        case,
+        "design_recovery_started",
+        outcome="PERMIT",
+        agent="G01-G09",
+        payload={"recovery_id": recovery_id, "preserved_survey_token": survey.token},
+    )
+    await db.commit()
+
+    body_dict = {
+        **payload,
+        "client_name": case.client_name,
+        "domain": case.domain,
+        "roles": survey.roles,
+        "dimensions": survey.dimensions,
+        "consent": case.consent,
+    }
+    background_tasks.add_task(_generate_survey_background, case.id, survey.id, body_dict)
+    return {
+        "case_id": case.id,
+        "status": "design_recovering",
+        "recovery_id": recovery_id,
+        "survey_token": survey.token,
+    }
 
 
 @router.delete("/cases/{case_id}")
@@ -1175,7 +1615,7 @@ async def run_diagnostic(
     if not case:
         raise HTTPException(status_code=404, detail="Caso no encontrado")
 
-    if case.case_status not in ("survey_open", "survey_closed", "error"):
+    if case.case_status not in ("survey_open", "survey_closed", "error", "synthesis_failed"):
         raise HTTPException(status_code=400, detail=f"No se puede ejecutar desde estado '{case.case_status}'")
 
     # Verificar que hay respuestas
@@ -1183,6 +1623,15 @@ async def run_diagnostic(
     total_responses = sum(s.responses_count for s in sessions)
     if total_responses == 0:
         raise HTTPException(status_code=400, detail="No hay respuestas de encuesta. Comparte el link y espera respuestas antes de ejecutar.")
+
+    # En survey_open respetar el mínimo; resume desde fallo puede ir con lo ya recolectado.
+    if case.case_status in ("survey_open", "survey_closed"):
+        min_needed = max((int(s.min_responses or 1) for s in sessions), default=1)
+        if total_responses < min_needed:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Faltan respuestas: {total_responses}/{min_needed}. Espere el mínimo antes de lanzar síntesis.",
+            )
 
     # Cerrar encuesta
     for s in sessions:
@@ -1259,8 +1708,7 @@ async def analyze_phenomenon(
     current_user: User = Depends(get_current_user),
 ) -> dict:
     """
-    Motor de fenómeno (P01–P07): abordaje estilo Governex antes del pipeline legacy.
-    Persiste en input_payload.phenomenon_analysis.
+    Motor de fenómeno (P01–P07). Obligatorio antes de Campo; reintento tras naming_failed.
     """
     case = await db.get(ProCase, case_id)
     if not case:
@@ -1270,8 +1718,11 @@ async def analyze_phenomenon(
         raise HTTPException(status_code=409, detail="Hay un proceso en curso. Espere a que termine.")
 
     phen = (case.input_payload or {}).get("phenomenon_analysis") or {}
-    if phen.get("status") == "running":
+    if phen.get("status") == "running" or case.case_status == "naming":
         raise HTTPException(status_code=409, detail="Ya hay un análisis de fenómeno en curso.")
+
+    if case.case_status == "naming_failed":
+        case.case_status = "naming"
 
     _write_evidence(
         db, case, "phenomenon_analysis_started",
@@ -1286,8 +1737,8 @@ async def analyze_phenomenon(
         "case_id": case_id,
         "phenomenon_status": "running",
         "message": (
-            "Analizando fenómeno (epoqué, convergencia, contradicción, kill critic). "
-            "La pantalla se actualiza sola."
+            "Analizando fenómeno (epojé, convergencia, TRIZ, kill critic). "
+            "Campo se abre cuando el fenómeno quede nombrado."
         ),
     }
 
@@ -1376,14 +1827,56 @@ async def approve_case(
     await db.commit()
     await db.refresh(case)
 
-    # Generar entregables automáticamente tras aprobar (no bloquea la aprobación si falla)
+    # Generar entregables tras aprobar; el sello queda, pero el fallo queda visible.
     if new_case_status in ("approved", "published"):
         try:
             await generate_deliverables(case_id, db, current_user)
-        except HTTPException:
-            pass
+            export = dict(case.export_result or {})
+            export.pop("deliverables_error", None)
+            export["deliverables_status"] = "ready"
+            case.export_result = export
+            await db.commit()
+        except HTTPException as exc:
+            detail = exc.detail
+            if isinstance(detail, dict):
+                msg = str(detail.get("message") or detail)
+            else:
+                msg = str(detail)
+            case = await db.get(ProCase, case_id)
+            if case:
+                case.export_result = {
+                    **(case.export_result or {}),
+                    "deliverables_status": "failed",
+                    "deliverables_error": msg[:500],
+                    "deliverables_http_status": exc.status_code,
+                }
+                _write_evidence(
+                    db, case, "deliverables_generation_failed",
+                    outcome="DENY",
+                    payload={"status": exc.status_code, "error": msg[:240]},
+                )
+                await db.commit()
+        except Exception as exc:
+            case = await db.get(ProCase, case_id)
+            if case:
+                case.export_result = {
+                    **(case.export_result or {}),
+                    "deliverables_status": "failed",
+                    "deliverables_error": str(exc)[:500],
+                    "deliverables_http_status": 500,
+                }
+                await db.commit()
 
-    return _case_summary(case)
+    result = await db.execute(
+        select(ProCase)
+        .options(
+            selectinload(ProCase.survey_sessions),
+            selectinload(ProCase.evidence_entries),
+        )
+        .where(ProCase.id == case_id)
+    )
+    case_out = result.scalar_one()
+    return _case_detail(case_out)
 
 
 @router.post("/cases/{case_id}/publish")
@@ -1530,11 +2023,11 @@ async def generate_deliverables(
     }
 
 
-def _phenomenon_download_name(case: ProCase, suffix: str) -> str:
+def _phenomenon_download_name(case: ProCase, suffix: str, ext: str = "md") -> str:
     import re
     safe = re.sub(r"[^\w\s-]", "", case.client_name, flags=re.UNICODE)
     safe = re.sub(r"\s+", "_", safe.strip()).lower()[:50] or "caso"
-    return f"{safe}_{suffix}.md"
+    return f"{safe}_{suffix}.{ext}"
 
 
 def _require_phenomenon_complete(case: ProCase) -> dict:
@@ -1554,7 +2047,7 @@ async def download_phenomenon_internal(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> StreamingResponse:
-    """Análisis interno (tipo Siete Puntas) derivado del motor P01–P07."""
+    """Análisis interno (tipo Siete Puntas) derivado del motor P01–P07 — MD."""
     import io
     from api.pipeline.pro_phenomenon_documents import build_internal_phenomenon_markdown
 
@@ -1566,10 +2059,38 @@ async def download_phenomenon_internal(
         md = build_internal_phenomenon_markdown(case)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    fname = _phenomenon_download_name(case, "fenomeno_interno")
+    fname = _phenomenon_download_name(case, "fenomeno_dx")
     return StreamingResponse(
         io.BytesIO(md.encode("utf-8")),
         media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/cases/{case_id}/download/phenomenon-internal/docx")
+async def download_phenomenon_internal_docx(
+    case_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """DX (#1) en Word — mismo contenido que el MD, editable."""
+    import io
+    from api.pipeline.pro_pack_docx import build_internal_phenomenon_docx
+
+    case = await db.get(ProCase, case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="Caso no encontrado")
+    _require_phenomenon_complete(case)
+    try:
+        content = build_internal_phenomenon_docx(case)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    fname = _phenomenon_download_name(case, "fenomeno_dx", "docx")
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
@@ -1596,6 +2117,92 @@ async def download_phenomenon_discovery(
     return StreamingResponse(
         io.BytesIO(md.encode("utf-8")),
         media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/cases/{case_id}/download/technical")
+async def download_technical_solution(
+    case_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """Solución técnica anclada al motor — paquete de implementación (MD)."""
+    import io
+    from api.pipeline.pro_phenomenon_documents import build_technical_solution_markdown
+
+    case = await db.get(ProCase, case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="Caso no encontrado")
+    await _persist_reconcile_if_needed(db, case)
+    if case.case_status not in ("approved", "published", "review_pending"):
+        raise HTTPException(
+            status_code=403,
+            detail="La solución técnica se descarga tras síntesis (revisión o sello).",
+        )
+    _require_phenomenon_complete(case)
+    summary = ((case.input_payload or {}).get("phenomenon_analysis") or {}).get("summary") or {}
+    motor = summary.get("resolution_motor")
+    if not motor:
+        ctr = ((case.input_payload or {}).get("phenomenon_analysis") or {}).get("p04_contradiction") or {}
+        motor = ctr.get("motor_name")
+    if not motor:
+        raise HTTPException(
+            status_code=409,
+            detail="Sin motor de resolución no hay solución técnica. Completá Fenómeno / Resolución.",
+        )
+    try:
+        md = build_technical_solution_markdown(case)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    fname = _phenomenon_download_name(case, "solucion_tecnica")
+    return StreamingResponse(
+        io.BytesIO(md.encode("utf-8")),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/cases/{case_id}/download/technical/docx")
+async def download_technical_solution_docx(
+    case_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """Técnico (#3) en Word — mismo contenido que el MD, editable."""
+    import io
+    from api.pipeline.pro_pack_docx import build_technical_solution_docx
+
+    case = await db.get(ProCase, case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="Caso no encontrado")
+    await _persist_reconcile_if_needed(db, case)
+    if case.case_status not in ("approved", "published", "review_pending"):
+        raise HTTPException(
+            status_code=403,
+            detail="La solución técnica se descarga tras síntesis (revisión o sello).",
+        )
+    _require_phenomenon_complete(case)
+    summary = ((case.input_payload or {}).get("phenomenon_analysis") or {}).get("summary") or {}
+    motor = summary.get("resolution_motor")
+    if not motor:
+        ctr = ((case.input_payload or {}).get("phenomenon_analysis") or {}).get("p04_contradiction") or {}
+        motor = ctr.get("motor_name")
+    if not motor:
+        raise HTTPException(
+            status_code=409,
+            detail="Sin motor de resolución no hay solución técnica. Completá Fenómeno / Resolución.",
+        )
+    try:
+        content = build_technical_solution_docx(case)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    fname = _phenomenon_download_name(case, "solucion_tecnica", "docx")
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
 
@@ -1639,7 +2246,13 @@ async def download_deliverable(
 
     if target == "docx":
         from api.pipeline.pro_docx_builder import build_pro_docx
-        content = build_pro_docx(case, evidence)
+        try:
+            content = build_pro_docx(case, evidence)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Error al generar DOCX: {exc}",
+            ) from exc
         return StreamingResponse(io.BytesIO(content),
                                  media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                  headers={"Content-Disposition": f'attachment; filename="{safe_name}_diagnostico.docx"'})
@@ -1857,15 +2470,25 @@ async def submit_pro_survey(
     token: str,
     body: SurveySubmitIn,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Envía respuestas de encuesta — sin autenticación requerida."""
-    result = await db.execute(select(ProSurveySession).where(ProSurveySession.token == token))
+    result = await db.execute(
+        select(ProSurveySession)
+        .options(selectinload(ProSurveySession.case))
+        .where(ProSurveySession.token == token)
+        .with_for_update()
+    )
     session = result.scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="Encuesta no encontrada")
     if session.status != "open":
         raise HTTPException(status_code=410, detail="Esta encuesta ya está cerrada")
+
+    case = session.case
+    if case is None:
+        raise HTTPException(status_code=404, detail="Caso de la encuesta no encontrado")
 
     respondent_hash = hashlib.sha256(
         f"{session.id}:{uuid.uuid4()}:{datetime.now(timezone.utc).isoformat()}".encode()
@@ -1882,15 +2505,47 @@ async def submit_pro_survey(
     )
     db.add(resp)
     session.responses_count += 1
+
+    auto_started = False
+    if (
+        case.case_status == "survey_open"
+        and session.responses_count >= max(1, int(session.min_responses or 1))
+    ):
+        session.status = "closed"
+        session.closed_at = datetime.now(timezone.utc)
+        case.case_status = "running"
+        _write_evidence(
+            db,
+            case,
+            "diagnostic_auto_started",
+            outcome="PERMIT",
+            agent="Campo",
+            payload={
+                "total_responses": session.responses_count,
+                "min_responses": session.min_responses,
+                "trigger": "survey_submit_min_reached",
+            },
+        )
+        auto_started = True
+
     await db.commit()
+
+    if auto_started:
+        background_tasks.add_task(_run_diagnostic_background, case.id)
 
     response.set_cookie(key=f"pro_survey_{token}", value="submitted", max_age=30*24*60*60, httponly=True, samesite="lax")
 
     return {
         "success": True,
-        "message": "Respuesta guardada. Gracias por participar.",
+        "message": (
+            "Respuesta guardada. El diagnóstico arrancó automáticamente."
+            if auto_started
+            else "Respuesta guardada. Gracias por participar."
+        ),
         "responses_count": session.responses_count,
         "min_responses": session.min_responses,
+        "auto_started": auto_started,
+        "case_status": case.case_status,
     }
 
 

@@ -31,21 +31,48 @@ export const S = {
   lg:  "16px",
 } as const;
 
-/** Badge de estado para casos Pro */
+/** Badge de estado para casos Pro — máquina completa */
 export const PRO_STATUS_COLOR: Record<string, string> = {
-  draft:        C.gray,
-  running:      C.navy,
-  review_ready: C.clay,
-  approved:     C.moss,
-  published:    C.moss,
-  rejected:     C.red,
+  draft:              C.gray,
+  designing:          C.navy,
+  design_recovering:  C.navy,
+  design_failed:      C.red,
+  naming:             C.navy,
+  naming_failed:      C.red,
+  survey_open:        C.clay,
+  running:            C.navy,
+  synthesis_failed:   C.red,
+  review_pending:     C.clay,
+  review_ready:       C.clay, // legacy alias
+  approved:           C.moss,
+  published:          C.moss,
+  rejected:           C.red,
+  error:              C.red,
 };
 
 export const PRO_STATUS_LABEL: Record<string, string> = {
-  draft:        "Borrador",
-  running:      "Ejecutando",
-  review_ready: "En revisión",
-  approved:     "Aprobado",
-  published:    "Publicado",
-  rejected:     "Rechazado",
+  draft:              "Borrador",
+  designing:          "Diseñando instrumento",
+  design_recovering:  "Recuperando arquitectura",
+  design_failed:      "Arquitectura detenida",
+  naming:             "Nombrando fenómeno",
+  naming_failed:      "Fenómeno detenido",
+  survey_open:        "Campo abierto",
+  running:            "Síntesis en curso",
+  synthesis_failed:   "Síntesis detenida",
+  review_pending:     "Listo para sellar",
+  review_ready:       "Listo para sellar", // legacy alias
+  approved:           "Sellado",
+  published:          "Publicado",
+  rejected:           "Rechazado",
+  error:              "Error",
+};
+
+/** Aprobación humana (columna aparte de case_status) */
+export const PRO_APPROVAL_LABEL: Record<string, string> = {
+  draft:     "Sin sello",
+  pending:   "Pendiente",
+  approved:  "Sellado",
+  published: "Publicado",
+  rejected:  "Rechazado",
 };

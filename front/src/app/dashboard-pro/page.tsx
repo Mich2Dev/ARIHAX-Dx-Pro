@@ -6,19 +6,12 @@ import Link from "next/link";
 import { Plus, Loader2, RefreshCw, Clock, CheckCircle } from "lucide-react";
 import { apiPro } from "@/lib/api-pro";
 import { formatDate } from "@/lib/utils";
+import { PRO_STATUS_COLOR, PRO_STATUS_LABEL, PRO_APPROVAL_LABEL } from "@/config/theme";
 
 type Filter = "all" | "running" | "review_pending" | "approved" | "rejected";
 
-const S_COLOR: Record<string, string> = {
-  draft: "#706f69", designing: "#4a5568", survey_open: "#2d6a4f",
-  running: "#243c4f", review_pending: "#9b6d4d",
-  approved: "#56624b", published: "#56624b", rejected: "#8b3a3a", error: "#8b3a3a",
-};
-const S_LABEL: Record<string, string> = {
-  draft: "Borrador", designing: "Configurando", survey_open: "Recolección",
-  running: "Ejecutando", review_pending: "En revisión",
-  approved: "Aprobado", published: "Publicado", rejected: "Rechazado", error: "Error",
-};
+const S_COLOR = PRO_STATUS_COLOR;
+const S_LABEL = PRO_STATUS_LABEL;
 
 export default function ProCasesPage() {
   const [filter, setFilter] = useState<Filter>("all");
@@ -171,7 +164,9 @@ export default function ProCasesPage() {
                   {S_LABEL[c.case_status] ?? c.case_status}
                 </span>
               </span>
-              <span style={{ fontSize: "11px", color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>{c.approval_status ?? "draft"}</span>
+              <span style={{ fontSize: "11px", color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>
+                {PRO_APPROVAL_LABEL[c.approval_status ?? "draft"] ?? "Sin sello"}
+              </span>
               <span style={{ fontSize: "11px", color: "#706f69" }}>{formatDate(c.created_at)}</span>
               <Link href={`/dashboard-pro/cases/${c.id}`} style={{ fontSize: "11px", fontFamily: "IBM Plex Mono, monospace", color: "#56624b", fontWeight: 500, textDecoration: "none", textAlign: "right" }}>
                 Ver →

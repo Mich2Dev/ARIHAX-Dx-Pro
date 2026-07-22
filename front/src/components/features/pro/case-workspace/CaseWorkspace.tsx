@@ -3,18 +3,18 @@
 /**
  * CaseWorkspace — estudio del caso (vistas, no cola hacia un PDF).
  *
- * Trabajo: Encargo · Método · Campo · Síntesis · Sello
- * Explorar: Mapa · Documentos (paquete de artefactos cuando existen)
- *
- * El sello habilita el informe ejecutivo; no es “el fin” del producto.
- * Cada vista demuestra una cara del sistema.
+ * Núcleo Dx: Encargo · Fenómeno · Resolución
+ * Soporte: Campo · Síntesis · Sello
+ * Explorar: Mapa · Documentos
  */
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Copy,
   Cpu,
   Loader2,
@@ -27,6 +27,7 @@ import {
   FileText,
 } from "lucide-react";
 import { formatDate } from "@/lib/utils";
+import { PRO_STATUS_COLOR, PRO_STATUS_LABEL } from "@/config/theme";
 import { ProPhenomenonPanel } from "@/components/features/pro/ProPhenomenonPanel";
 import { CaseDecisionBrainLazy } from "@/components/features/pro/CaseDecisionBrainLazy";
 import { ProFusionPipeline } from "@/components/features/pro/ProFusionPipeline";
@@ -36,60 +37,50 @@ import {
   ProExecutionMetrics,
 } from "@/components/features/pro/ProResultsPanel";
 import { SurveyAuditPanel } from "@/components/features/diagnostics/SurveyAuditPanel";
+import { explainDesignStage } from "@/lib/case-decision-graph";
+import { apiPro } from "@/lib/api-pro";
+import { useDownloadProCase, humanizeApiDetail } from "@/hooks/useDownload";
+import axios from "axios";
 
 export type WorkspaceSection =
   | "encargo"
   | "metodo"
+  | "resolucion"
   | "campo"
   | "sintesis"
   | "sello"
   | "docs"
   | "mapa";
 
-const STATUS_COLOR: Record<string, string> = {
-  draft: "#706f69",
-  designing: "#243c4f",
-  survey_open: "#9b6d4d",
-  running: "#243c4f",
-  review_pending: "#9b6d4d",
-  approved: "#56624b",
-  published: "#56624b",
-  rejected: "#8b3a3a",
-  error: "#8b3a3a",
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  draft: "Borrador",
-  designing: "Diseñando instrumento",
-  survey_open: "Campo abierto",
-  running: "Síntesis en curso",
-  review_pending: "Listo para sellar",
-  approved: "Sellado",
-  published: "Publicado",
-  rejected: "Rechazado",
-  error: "Error",
-};
+const STATUS_COLOR = PRO_STATUS_COLOR;
+const STATUS_LABEL = PRO_STATUS_LABEL;
 
 type SectionDef = {
   id: WorkspaceSection;
   n: string;
   label: string;
   hint: string;
+  /** Núcleo Dx (Fenómeno / Resolución) vs soporte operativo */
+  role?: "core" | "support";
 };
 
-/** Vistas de trabajo — importantes entre sí, no una fila hacia el PDF. */
+/**
+ * Barra Dx: el centro es nombrar + resolver.
+ * Campo / Síntesis / Sello son soporte de evidencia y firma — no el show.
+ */
 const WORK_VIEWS: SectionDef[] = [
-  { id: "encargo", n: "01", label: "Encargo", hint: "Dolor / material" },
-  { id: "metodo", n: "02", label: "Método", hint: "Fenómeno · TRIZ · 7P" },
-  { id: "campo", n: "03", label: "Campo", hint: "Evidencia viva" },
-  { id: "sintesis", n: "04", label: "Síntesis", hint: "Hallazgos" },
-  { id: "sello", n: "05", label: "Sello", hint: "Firma humana" },
+  { id: "encargo", n: "01", label: "Encargo", hint: "Dolor" },
+  { id: "metodo", n: "02", label: "Fenómeno", hint: "Nombrar", role: "core" },
+  { id: "resolucion", n: "03", label: "Resolución", hint: "TRIZ · motor", role: "core" },
+  { id: "campo", n: "04", label: "Campo", hint: "Prueba", role: "support" },
+  { id: "sintesis", n: "05", label: "Síntesis", hint: "Hallazgos", role: "support" },
+  { id: "sello", n: "06", label: "Sello", hint: "Firma", role: "support" },
 ];
 
 /** Vistas de exploración — demuestran el sistema, no “cierran” el caso. */
 const EXPLORE_VIEWS: SectionDef[] = [
-  { id: "mapa", n: "◉", label: "Mapa", hint: "Traza del caso" },
-  { id: "docs", n: "◇", label: "Documentos", hint: "Paquete del caso" },
+  { id: "mapa", n: "◉", label: "Mapa", hint: "Arquitectura" },
+  { id: "docs", n: "◇", label: "Documentos", hint: "Paquete" },
 ];
 
 type Props = {
@@ -102,6 +93,8 @@ type Props = {
   analyzing: boolean;
   onRun: () => void;
   runningDiag: boolean;
+  onRecover: () => void;
+  recovering: boolean;
   onApprove: (action: "approve" | "reject") => void;
   approving: boolean;
   approveError?: boolean;
@@ -110,12 +103,72 @@ type Props = {
 
 function inferSection(c: any): WorkspaceSection {
   const st = c.case_status;
+  // Máquina de estados → vista activa (siempre hacia adelante).
+  if (st === "approved" || st === "published") return "docs";
   if (st === "review_pending" || st === "rejected") return "sello";
-  if (st === "running" || st === "error") return "sintesis";
+  if (st === "running" || st === "synthesis_failed" || c.failure?.phase === "synthesis") return "sintesis";
   if (st === "survey_open" || c.survey?.status === "open") return "campo";
-  if (st === "designing" || c.survey?.status === "designing") return "campo";
-  if (c.phenomenon?.summary?.phenomenon_named) return "metodo";
+  if (
+    st === "designing"
+    || st === "design_recovering"
+    || st === "design_failed"
+    || st === "naming"
+    || st === "naming_failed"
+    || c.survey?.status === "designing"
+    || c.phenomenon?.status === "running"
+    || c.failure?.phase === "design"
+  ) {
+    return "metodo";
+  }
+  if (st === "error") return (c.survey?.question_count ?? 0) > 0 ? "sintesis" : "metodo";
   return "encargo";
+}
+
+function isDesigning(c: any): boolean {
+  if (c.case_status === "naming" || c.case_status === "naming_failed") return false;
+  return (
+    c.case_status === "designing"
+    || c.case_status === "design_recovering"
+    || c.survey?.status === "designing"
+  );
+}
+
+function isNaming(c: any): boolean {
+  return (
+    c.case_status === "naming"
+    || c.phenomenon?.status === "running"
+  );
+}
+
+function phenomenonReady(c: any): boolean {
+  return Boolean(
+    c.phenomenon?.summary?.phenomenon_named
+    || c.phenomenon?.named_phenomenon
+    || c.phenomenon?.convergence?.phenomenon_named
+  );
+}
+
+function resolutionReady(c: any): boolean {
+  const s = c.phenomenon?.summary || {};
+  const ctr = c.phenomenon?.contradiction || {};
+  return Boolean(
+    s.resolution_motor
+    || ctr.motor_name
+    || ctr.technical
+    || ctr.physical
+  );
+}
+
+function instrumentReady(c: any): boolean {
+  const st = c.case_status;
+  // Campo solo tras naming: survey_open implica fenómeno nombrado en el flujo nuevo.
+  if (["naming", "naming_failed", "designing", "design_recovering", "design_failed"].includes(st)) {
+    return false;
+  }
+  return (
+    ["survey_open", "running", "review_pending", "approved", "published", "rejected", "synthesis_failed"].includes(st)
+    || c.survey?.status === "open"
+  );
 }
 
 function sectionDone(id: WorkspaceSection, c: any): boolean {
@@ -124,22 +177,178 @@ function sectionDone(id: WorkspaceSection, c: any): boolean {
     case "encargo":
       return Boolean(c.client_name);
     case "metodo":
-      return Boolean(c.phenomenon?.summary?.phenomenon_named);
+      return phenomenonReady(c);
+    case "resolucion":
+      return resolutionReady(c);
     case "campo":
-      return ["running", "review_pending", "approved", "published", "rejected"].includes(st)
+      return ["running", "review_pending", "approved", "published", "rejected", "synthesis_failed"].includes(st)
         || (c.survey?.responses_count ?? 0) > 0;
     case "sintesis":
       return ["review_pending", "approved", "published"].includes(st);
     case "sello":
       return ["approved", "published"].includes(st);
     case "docs":
-      return Boolean(c.phenomenon?.summary?.phenomenon_named)
-        || ["review_pending", "approved", "published"].includes(st);
+      // Solo post-sello — no “Listo” en review_pending
+      return ["approved", "published"].includes(st);
     case "mapa":
-      return Boolean(c.phenomenon?.summary?.phenomenon_named) || (c.survey?.responses_count ?? 0) > 0;
+      return phenomenonReady(c) || instrumentReady(c) || (c.survey?.responses_count ?? 0) > 0;
     default:
       return false;
   }
+}
+
+function isSealed(c: any): boolean {
+  return ["approved", "published"].includes(c.case_status);
+}
+
+function sectionUnlocked(id: WorkspaceSection, c: any): boolean {
+  const st = c.case_status;
+  // Caso sellado = auditoría: nada queda “Cerrado” por gates de flujo.
+  if (isSealed(c)) return true;
+  if (id === "encargo" || id === "mapa" || id === "docs") return true;
+  if (id === "metodo") return Boolean(c.client_name);
+  if (id === "resolucion") return phenomenonReady(c) || isNaming(c) || st === "naming_failed";
+  if (id === "campo") return instrumentReady(c) && phenomenonReady(c);
+  if (id === "sintesis") {
+    return (c.survey?.responses_count ?? 0) > 0
+      || ["running", "review_pending", "approved", "published", "rejected", "synthesis_failed"].includes(st);
+  }
+  if (id === "sello") {
+    return ["review_pending", "approved", "published", "rejected"].includes(st);
+  }
+  return true;
+}
+
+/** Sellado sin Φ/motor: el paso no está cerrado — falta el núcleo en el registro. */
+function sectionGap(id: WorkspaceSection, c: any): boolean {
+  if (!isSealed(c) || sectionDone(id, c)) return false;
+  return id === "metodo" || id === "resolucion";
+}
+
+function flowGuide(c: any): { step: string; title: string; action: string; target: WorkspaceSection } {
+  const st = c.case_status;
+  const responses = c.survey?.responses_count ?? 0;
+  const min = c.survey?.min_responses ?? 1;
+
+  if (st === "design_recovering") {
+    return {
+      step: "02",
+      title: "Fenómeno — recuperando instrumento",
+      action: "Se redesplega G01–G09 y luego se nombra el fenómeno. Espere; no cree otro caso.",
+      target: "metodo",
+    };
+  }
+  if (isDesigning(c) && !isNaming(c) && st !== "naming" && st !== "naming_failed") {
+    return {
+      step: "02",
+      title: "Fenómeno — preparando naming",
+      action: "Instrumento G01–G09 en curso. Después el sistema nombra el fenómeno solo.",
+      target: "metodo",
+    };
+  }
+  if (st === "naming" || isNaming(c)) {
+    return {
+      step: "02",
+      title: "Fenómeno — nombrando",
+      action: "Epojé → 7 puntas → nombre. Luego Resolución (TRIZ · motor). Campo no abre antes.",
+      target: "metodo",
+    };
+  }
+  if (st === "naming_failed") {
+    return {
+      step: "02",
+      title: "Fenómeno detenido",
+      action: "Reintentá el análisis. Sin nombre no hay Resolución ni Campo.",
+      target: "metodo",
+    };
+  }
+  if (st === "design_failed" || (st === "error" && (c.survey?.question_count ?? 0) === 0)) {
+    return {
+      step: "02",
+      title: "Fenómeno — arquitectura detenida",
+      action: "Pulse «Recuperar arquitectura». Mismo caso y token; reinicia G01–G09 + naming.",
+      target: "metodo",
+    };
+  }
+  if (st === "survey_open" && responses < min) {
+    if (phenomenonReady(c) && !resolutionReady(c)) {
+      return {
+        step: "03",
+        title: "Resolución — TRIZ y motor",
+        action: "Revisá contradicción y motor antes de pedir evidencia en Campo.",
+        target: "resolucion",
+      };
+    }
+    return {
+      step: "04",
+      title: "Campo — probar el motor",
+      action: `La encuesta prueba o mata la resolución (${responses}/${min}). Al mínimo, síntesis sola.`,
+      target: "campo",
+    };
+  }
+  if (st === "survey_open" && responses >= min) {
+    return {
+      step: "05",
+      title: "Campo listo → Síntesis",
+      action: "Mínimo alcanzado. La síntesis arranca automáticamente.",
+      target: "sintesis",
+    };
+  }
+  if (st === "running") {
+    return {
+      step: "04",
+      title: "Síntesis en curso",
+      action: "Espere. G10–G14 consolidan hallazgos solos.",
+      target: "sintesis",
+    };
+  }
+  if (st === "synthesis_failed") {
+    return {
+      step: "04",
+      title: "Síntesis detenida",
+      action: "Pulse «Reanudar síntesis». Se conservan las respuestas de Campo.",
+      target: "sintesis",
+    };
+  }
+  if (st === "review_pending") {
+    return {
+      step: "05",
+      title: "Sello — decisión humana",
+      action: "Revise y apruebe o rechace. Es la única decisión obligatoria del consultor.",
+      target: "sello",
+    };
+  }
+  if (st === "rejected") {
+    return {
+      step: "05",
+      title: "Sello — diagnóstico rechazado",
+      action: "Revise las observaciones. El caso queda en Sello; no vuelva a Encargo a reinventar el flujo.",
+      target: "sello",
+    };
+  }
+  if (["approved", "published"].includes(st)) {
+    return {
+      step: "06",
+      title: "Ciclo DX sellado",
+      action: "Descargá el informe en Documentos o auditá la arquitectura en el Mapa (Método DX · Campo · Síntesis · Sello).",
+      target: "docs",
+    };
+  }
+  return {
+    step: "01",
+    title: "Encargo",
+    action: c.next_step || "Revise el material del caso y continúe.",
+    target: "encargo",
+  };
+}
+
+function hasSynthesisStages(c: any): boolean {
+  const stages = (c.stages ?? c.pipeline_stages ?? []) as Array<{ tool_name?: string; status?: string }>;
+  const analysis = new Set([
+    "g10a_scoring", "g10b_psicometria", "g11a_bayesiano", "g11b_nlp",
+    "irr_calculator", "scoring_engine", "g12_hallazgos", "g13_redactor", "g14_qa_control",
+  ]);
+  return stages.some((s) => s.tool_name && analysis.has(s.tool_name) && s.status && s.status !== "pending");
 }
 
 function hypList(c: any): any[] {
@@ -157,8 +366,10 @@ function PrimaryCta({
   analyzing,
   runningDiag,
   approving,
-  onAnalyze,
   onRun,
+  onRecover,
+  recovering,
+  onShareSurvey,
   onGo,
 }: {
   c: any;
@@ -167,18 +378,30 @@ function PrimaryCta({
   approving: boolean;
   onAnalyze: () => void;
   onRun: () => void;
+  onRecover: () => void;
+  recovering: boolean;
+  onShareSurvey: () => void;
   onGo: (s: WorkspaceSection) => void;
 }) {
   const st = c.case_status;
-  const phenOk = Boolean(c.phenomenon?.summary?.phenomenon_named);
   const phenRunning = c.phenomenon?.status === "running" || analyzing;
   const surveyOpen = c.survey?.status === "open";
-  const busy = analyzing || runningDiag || approving || st === "running" || phenRunning;
+  const responses = c.survey?.responses_count ?? 0;
+  const min = c.survey?.min_responses ?? 1;
+  const busy = analyzing || runningDiag || recovering || approving || st === "running"
+    || st === "design_recovering" || phenRunning;
 
   if (st === "review_pending") {
     return (
       <button type="button" onClick={() => onGo("sello")} style={ctaPrimary}>
         <ShieldCheck size={14} /> Abrir sello
+      </button>
+    );
+  }
+  if (st === "rejected") {
+    return (
+      <button type="button" onClick={() => onGo("sello")} style={ctaPrimary}>
+        <ShieldCheck size={14} /> Ver rechazo
       </button>
     );
   }
@@ -189,39 +412,55 @@ function PrimaryCta({
       </button>
     );
   }
-  if (st === "survey_open" && surveyOpen) {
-    const canRun = (c.survey?.responses_count ?? 0) > 0;
+  if (st === "design_recovering" || isDesigning(c)) {
     return (
-      <button
-        type="button"
-        onClick={() => (canRun ? onRun() : onGo("campo"))}
-        disabled={busy || !canRun}
-        style={canRun ? ctaPrimary : ctaGhost}
-      >
+      <button type="button" onClick={() => onGo("metodo")} style={ctaGhost} disabled>
+        <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />
+        {st === "design_recovering" ? "Recuperando arquitectura…" : "Diseñando instrumento…"}
+      </button>
+    );
+  }
+  if (st === "design_failed" || (st === "error" && (c.survey?.question_count ?? 0) === 0)) {
+    return (
+      <button type="button" onClick={onRecover} disabled={busy} style={ctaPrimary}>
+        {recovering ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={14} />}
+        Recuperar arquitectura
+      </button>
+    );
+  }
+  if (st === "synthesis_failed") {
+    return (
+      <button type="button" onClick={onRun} disabled={busy} style={ctaPrimary}>
         {runningDiag ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={14} />}
-        {canRun ? "Lanzar síntesis" : "Esperando respuestas"}
+        Reanudar síntesis
       </button>
     );
   }
-  if (st === "designing" || c.survey?.status === "designing") {
+  if (st === "survey_open" && surveyOpen) {
+    if (responses <= 0) {
+      return (
+        <button type="button" onClick={onShareSurvey} style={ctaPrimary}>
+          <Copy size={14} /> Abrir / compartir encuesta
+        </button>
+      );
+    }
+    if (responses < min) {
+      return (
+        <button type="button" onClick={() => onGo("campo")} style={ctaGhost}>
+          <Send size={14} /> Campo {responses}/{min}
+        </button>
+      );
+    }
     return (
-      <button type="button" onClick={() => onGo("campo")} style={ctaGhost} disabled>
-        <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> Diseñando instrumento…
-      </button>
-    );
-  }
-  if (!phenOk) {
-    return (
-      <button type="button" onClick={onAnalyze} disabled={busy} style={ctaPrimary}>
-        {phenRunning ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : null}
-        {phenRunning ? "Nombrando fenómeno…" : "Analizar fenómeno"}
+      <button type="button" onClick={() => onGo("sintesis")} style={ctaGhost} disabled>
+        <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> Síntesis automática…
       </button>
     );
   }
   if (["approved", "published"].includes(st)) {
     return (
-      <button type="button" onClick={() => onGo("mapa")} style={ctaPrimary}>
-        <Map size={14} /> Explorar mapa
+      <button type="button" onClick={() => onGo("docs")} style={ctaPrimary}>
+        <FileText size={14} /> Ver documentos
       </button>
     );
   }
@@ -229,18 +468,18 @@ function PrimaryCta({
     return (
       <button
         type="button"
-        onClick={() => ((c.survey?.responses_count ?? 0) > 0 ? onRun() : onGo("sintesis"))}
+        onClick={() => ((c.survey?.responses_count ?? 0) > 0 ? onRun() : onRecover())}
         disabled={busy}
         style={ctaPrimary}
       >
-        {runningDiag ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={14} />}
-        Reintentar
+        {runningDiag || recovering ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={14} />}
+        {(c.survey?.responses_count ?? 0) > 0 ? "Reanudar síntesis" : "Recuperar arquitectura"}
       </button>
     );
   }
   return (
-    <button type="button" onClick={() => onGo("campo")} style={ctaPrimary}>
-      Abrir campo
+    <button type="button" onClick={() => onGo("metodo")} style={ctaPrimary}>
+      Continuar
     </button>
   );
 }
@@ -280,6 +519,8 @@ export function CaseWorkspace(props: Props) {
     analyzing,
     onRun,
     runningDiag,
+    onRecover,
+    recovering,
     onApprove,
     approving,
     approveError,
@@ -288,18 +529,23 @@ export function CaseWorkspace(props: Props) {
 
   const [section, setSection] = useState<WorkspaceSection>(() => inferSection(c));
   const [copied, setCopied] = useState(false);
+  const lastStatusRef = useRef<string>(c.case_status);
+  const guide = useMemo(() => flowGuide(c), [c]);
 
-  // Auto-jump when status moves the work forward (don't fight manual browse)
+  // Solo saltar de vista cuando cambia la fase del caso — no en cada poll.
   useEffect(() => {
-    const next = inferSection(c);
-    setSection((prev) => {
-      // If user is already ahead on sello/sintesis reviewing, don't yank them back
-      if (prev === "sello" && ["review_pending", "approved", "published", "rejected"].includes(c.case_status)) {
-        return prev;
-      }
-      return next;
-    });
-  }, [c.case_status, c.phenomenon?.status, c.survey?.status, c.survey?.responses_count]);
+    if (lastStatusRef.current === c.case_status) return;
+    lastStatusRef.current = c.case_status;
+    setSection(inferSection(c));
+  }, [c.case_status, c]);
+
+  const goSection = (id: WorkspaceSection) => {
+    if (!sectionUnlocked(id, c)) {
+      setSection(guide.target);
+      return;
+    }
+    setSection(id);
+  };
 
   const statusColor = STATUS_COLOR[c.case_status] ?? "#706f69";
   const hyps = useMemo(() => hypList(c), [c]);
@@ -455,7 +701,7 @@ export function CaseWorkspace(props: Props) {
                 border: `1px solid ${statusColor}35`,
               }}
             >
-              {(c.case_status === "running" || c.phenomenon?.status === "running") && (
+              {(["running", "design_recovering"].includes(c.case_status) || c.phenomenon?.status === "running") && (
                 <Loader2 size={10} style={{ animation: "spin 1s linear infinite" }} />
               )}
               {STATUS_LABEL[c.case_status] ?? c.case_status}
@@ -463,7 +709,7 @@ export function CaseWorkspace(props: Props) {
             <span style={{ fontSize: 12, color: "#706f69" }}>{c.domain}</span>
             <span style={{ fontSize: 12, color: "#9ca3af" }}>{formatDate(c.created_at)}</span>
           </div>
-          {c.next_step && (
+          {c.next_step && section === guide.target && (
             <p
               style={{
                 margin: "14px 0 0",
@@ -500,12 +746,55 @@ export function CaseWorkspace(props: Props) {
             approving={approving}
             onAnalyze={onAnalyze}
             onRun={onRun}
-            onGo={setSection}
+            onRecover={onRecover}
+            recovering={recovering}
+            onShareSurvey={() => {
+              goSection("campo");
+              void copySurvey();
+            }}
+            onGo={goSection}
           />
         </div>
       </div>
 
-      {c.case_status === "error" && c.pipeline_error && (
+      <div
+        style={{
+          marginTop: 14,
+          padding: "14px 16px",
+          background: section === guide.target ? "rgba(86,98,75,0.08)" : "#fff",
+          border: "1px solid rgba(23,23,23,0.12)",
+          borderLeft: `3px solid ${section === guide.target ? "#56624b" : "#171717"}`,
+        }}
+      >
+        <p
+          style={{
+            margin: 0,
+            fontSize: 10,
+            fontFamily: "IBM Plex Mono, monospace",
+            letterSpacing: "0.08em",
+            color: "#56624b",
+          }}
+        >
+          {section === guide.target ? "ESTÁS AQUÍ" : "SIGUIENTE ACCIÓN"} · PASO {guide.step}
+        </p>
+        <p style={{ margin: "6px 0 0", fontSize: 15, color: "#171717", lineHeight: 1.4, fontWeight: 500 }}>
+          {guide.title}
+        </p>
+        <p style={{ margin: "6px 0 0", fontSize: 13, color: "#54534d", lineHeight: 1.45 }}>
+          {guide.action}
+        </p>
+        {section !== guide.target && (
+          <button
+            type="button"
+            onClick={() => goSection(guide.target)}
+            style={{ ...ctaPrimary, marginTop: 12, minHeight: 36, padding: "0 14px" }}
+          >
+            Continuar en {[...WORK_VIEWS, ...EXPLORE_VIEWS].find((v) => v.id === guide.target)?.label ?? "el paso"} →
+          </button>
+        )}
+      </div>
+
+      {["error", "design_failed", "synthesis_failed"].includes(c.case_status) && c.pipeline_error && (
         <div
           style={{
             marginTop: 16,
@@ -516,7 +805,7 @@ export function CaseWorkspace(props: Props) {
           }}
         >
           <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: "#8b3a3a", display: "flex", gap: 8, alignItems: "center" }}>
-            <AlertTriangle size={14} /> Error del pipeline
+            <AlertTriangle size={14} /> {c.failure?.phase === "design" ? "Arquitectura detenida" : "Pipeline detenido"}
           </p>
           <p
             style={{
@@ -533,43 +822,119 @@ export function CaseWorkspace(props: Props) {
         </div>
       )}
 
-      {/* ── Rail: trabajo + explorar (pares, no cola) ─────────────────────── */}
+      {/* ── Rail Dx: Encargo → núcleo (Fenómeno·Resolución) → soporte → explorar ── */}
       <div className="cw-rail">
-        <div className="cw-rail-inner" style={{ display: "flex", gap: 16, alignItems: "stretch", padding: "10px 0 12px", overflowX: "auto" }}>
-          <nav aria-label="Trabajo del caso" style={{ display: "flex", gap: 4, flex: "0 0 auto" }}>
-            <span
+        <div
+          className="cw-rail-inner"
+          style={{
+            display: "flex",
+            gap: 14,
+            alignItems: "stretch",
+            padding: "12px 0 14px",
+            overflowX: "auto",
+          }}
+        >
+          <nav aria-label="Trabajo del caso" style={{ display: "flex", gap: 6, flex: "0 0 auto", alignItems: "center" }}>
+            {WORK_VIEWS.filter((s) => s.id === "encargo").map((s) => (
+              <ViewTab
+                key={s.id}
+                s={s}
+                active={section === s.id}
+                done={sectionDone(s.id, c)}
+                locked={!sectionUnlocked(s.id, c)}
+                isFocus={guide.target === s.id}
+                onClick={() => goSection(s.id)}
+              />
+            ))}
+
+            <div
               style={{
-                alignSelf: "center",
-                fontSize: 9,
-                fontFamily: "IBM Plex Mono, monospace",
-                color: "#706f69",
-                letterSpacing: "0.1em",
-                marginRight: 6,
-                writingMode: "horizontal-tb",
+                display: "flex",
+                gap: 4,
+                padding: 4,
+                border: "1px solid rgba(23,23,23,0.22)",
+                background: "rgba(244,241,234,0.65)",
               }}
             >
-              TRABAJO
-            </span>
-            {WORK_VIEWS.map((s) => (
-              <ViewTab key={s.id} s={s} active={section === s.id} done={sectionDone(s.id, c)} onClick={() => setSection(s.id)} />
-            ))}
+              <span
+                style={{
+                  alignSelf: "center",
+                  writingMode: "vertical-rl",
+                  transform: "rotate(180deg)",
+                  fontSize: 8,
+                  fontFamily: "IBM Plex Mono, monospace",
+                  color: "#243c4f",
+                  letterSpacing: "0.14em",
+                  padding: "4px 2px",
+                }}
+              >
+                NÚCLEO DX
+              </span>
+              {WORK_VIEWS.filter((s) => s.role === "core").map((s) => (
+                <ViewTab
+                  key={s.id}
+                  s={s}
+                  variant="core"
+                  active={section === s.id}
+                  done={sectionDone(s.id, c)}
+                  locked={!sectionUnlocked(s.id, c)}
+                  gap={sectionGap(s.id, c)}
+                  isFocus={guide.target === s.id}
+                  onClick={() => goSection(s.id)}
+                />
+              ))}
+            </div>
+
+            <div style={{ display: "flex", gap: 3, alignItems: "center" }}>
+              <span
+                style={{
+                  fontSize: 8,
+                  fontFamily: "IBM Plex Mono, monospace",
+                  color: "#9ca3af",
+                  letterSpacing: "0.1em",
+                  marginRight: 2,
+                }}
+              >
+                SOPORTE
+              </span>
+              {WORK_VIEWS.filter((s) => s.role === "support").map((s) => (
+                <ViewTab
+                  key={s.id}
+                  s={s}
+                  variant="support"
+                  active={section === s.id}
+                  done={sectionDone(s.id, c)}
+                  locked={!sectionUnlocked(s.id, c)}
+                  isFocus={guide.target === s.id}
+                  onClick={() => goSection(s.id)}
+                />
+              ))}
+            </div>
           </nav>
           <div style={{ width: 1, alignSelf: "stretch", background: "rgba(23,23,23,0.12)", flex: "0 0 1px" }} />
-          <nav aria-label="Explorar el sistema" style={{ display: "flex", gap: 4, flex: "0 0 auto" }}>
+          <nav aria-label="Explorar el sistema" style={{ display: "flex", gap: 4, flex: "0 0 auto", alignItems: "center" }}>
             <span
               style={{
-                alignSelf: "center",
-                fontSize: 9,
+                fontSize: 8,
                 fontFamily: "IBM Plex Mono, monospace",
                 color: "#706f69",
                 letterSpacing: "0.1em",
-                marginRight: 6,
+                marginRight: 4,
               }}
             >
               EXPLORAR
             </span>
             {EXPLORE_VIEWS.map((s) => (
-              <ViewTab key={s.id} s={s} active={section === s.id} done={sectionDone(s.id, c)} onClick={() => setSection(s.id)} />
+              <ViewTab
+                key={s.id}
+                s={s}
+                variant="explore"
+                active={section === s.id}
+                done={sectionDone(s.id, c)}
+                locked={!sectionUnlocked(s.id, c)}
+                isFocus={guide.target === s.id}
+                onClick={() => goSection(s.id)}
+              />
             ))}
           </nav>
         </div>
@@ -579,67 +944,189 @@ export function CaseWorkspace(props: Props) {
       <div className={`cw-stage${section === "mapa" ? " is-mapa" : ""}`}>
         <div className="cw-panel" key={section}>
           {section === "encargo" && (
-            <EncargoSection c={c} symptom={symptom} hyps={hyps} extra={extra} onGoMetodo={() => setSection("metodo")} />
+            <EncargoSection
+              c={c}
+              symptom={symptom}
+              hyps={hyps}
+              extra={extra}
+              continueLabel={
+                guide.target === "docs"
+                  ? "Ir a Documentos"
+                  : guide.target === "campo"
+                    ? "Ir a Campo"
+                    : guide.target === "resolucion"
+                      ? "Ir a Resolución"
+                      : guide.target === "sello"
+                        ? "Ir a Sello"
+                        : guide.target === "sintesis"
+                          ? "Ir a Síntesis"
+                          : guide.target === "metodo"
+                            ? "Ir a Fenómeno"
+                            : "Continuar"
+              }
+              onContinue={() => goSection(guide.target)}
+            />
           )}
 
           {section === "metodo" && (
             <div>
-              <SectionIntro
-                kicker="Cómo se piensa el caso"
-                title="Método"
-                body="Epojé, siete puntas, fenómeno, TRIZ y kill critic. El mapa a la derecha sigue la capa Método."
-              />
-              <ProPhenomenonPanel
-                phenomenon={c.phenomenon}
-                caseId={caseId}
-                analyzing={analyzing}
-                onAnalyze={onAnalyze}
-              />
-
-              <div style={{ marginTop: 16, display: "flex", justifyContent: "flex-start", gap: 12, flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  onClick={() => setSection("mapa")}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    padding: "10px 14px",
-                    background: "#fff",
-                    color: "#171717",
-                    border: "1px solid rgba(23,23,23,0.14)",
-                    fontSize: 12,
-                    fontFamily: "IBM Plex Mono, monospace",
-                    cursor: "pointer",
-                  }}
-                >
-                  <Map size={14} /> Ampliar mapa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSection("docs")}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 8,
-                    padding: "10px 14px",
-                    background: "#fff",
-                    color: "#171717",
-                    border: "1px solid rgba(23,23,23,0.14)",
-                    fontSize: 12,
-                    fontFamily: "IBM Plex Mono, monospace",
-                    cursor: "pointer",
-                  }}
-                >
-                  <FileText size={14} /> Documentos del método
-                </button>
-                {c.phenomenon?.summary?.phenomenon_named && (
-                  <button type="button" onClick={() => setSection("campo")} style={ctaGhost}>
-                    Abrir campo
-                  </button>
-                )}
-              </div>
+              {!instrumentReady(c) ? (
+                <>
+                  <SectionIntro
+                    kicker={
+                      c.case_status === "naming_failed" || c.case_status === "design_failed"
+                        ? "Paso 02 · detenido"
+                        : isNaming(c)
+                          ? "Paso 02 · nombrando"
+                          : "Paso 02 · en curso"
+                    }
+                    title="Fenómeno"
+                    body={
+                      c.case_status === "naming_failed"
+                        ? "Sin fenómeno nombrado no hay Dx. Reintentá el análisis — Campo permanece cerrado."
+                        : isNaming(c)
+                          ? "El sistema nombra el fenómeno solo: epojé → 7 puntas → TRIZ → kill critic. Campo abre al terminar."
+                          : c.case_status === "design_recovering"
+                            ? "Recuperando instrumento; después corre el naming automático."
+                            : "Primero el instrumento (G01–G09). Después naming automático del fenómeno (obligatorio)."
+                    }
+                  />
+                  {(isDesigning(c) || c.case_status === "design_failed" || isNaming(c)) && (
+                    <DesignProgressPanel c={c} />
+                  )}
+                  {(c.case_status === "design_failed" || (c.case_status === "error" && (c.survey?.question_count ?? 0) === 0)) && (
+                    <button
+                      type="button"
+                      onClick={onRecover}
+                      disabled={recovering}
+                      style={{ ...ctaPrimary, marginTop: 16 }}
+                    >
+                      {recovering ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={14} />}
+                      Recuperar arquitectura
+                    </button>
+                  )}
+                  {(isNaming(c) || c.case_status === "naming_failed") && (
+                    <>
+                      <p style={{ margin: "20px 0 10px", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#243c4f", letterSpacing: "0.06em" }}>
+                        NÚCLEO DX · OBLIGATORIO ANTES DE CAMPO
+                      </p>
+                      <ProPhenomenonPanel
+                        phenomenon={c.phenomenon}
+                        caseId={caseId}
+                        analyzing={analyzing || isNaming(c)}
+                        onAnalyze={c.case_status === "naming_failed" ? onAnalyze : undefined}
+                        required
+                        focus="naming"
+                      />
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <SectionIntro
+                    kicker={
+                      isSealed(c) && !phenomenonReady(c)
+                        ? "Paso 02 · hueco en el sello"
+                        : isSealed(c)
+                          ? "Paso 02 · cerrado"
+                          : "Paso 02 · fenómeno nombrado"
+                    }
+                    title="Fenómeno"
+                    body={
+                      phenomenonReady(c)
+                        ? `Fenómeno: «${c.phenomenon?.summary?.phenomenon_named || c.phenomenon?.named_phenomenon}». Seguí a Resolución para TRIZ y el motor.`
+                        : isSealed(c)
+                          ? "Este caso se selló sin fenómeno nombrado en el registro. El núcleo DX (epojé → 7 puntas → nombre) no quedó; no hay TRIZ/motor que auditar aquí."
+                          : "Instrumento listo. Revisá el naming aquí; TRIZ vive en Resolución."
+                    }
+                  />
+                  <p style={{ margin: "0 0 10px", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#243c4f", letterSpacing: "0.06em" }}>
+                    NÚCLEO DX · EPOJÉ → 7 PUNTAS → NOMBRE
+                  </p>
+                  <ProPhenomenonPanel
+                    phenomenon={c.phenomenon}
+                    caseId={caseId}
+                    analyzing={analyzing}
+                    onAnalyze={undefined}
+                    required
+                    focus="naming"
+                    sealedGap={isSealed(c) && !phenomenonReady(c)}
+                  />
+                  {(c.stages?.length || c.pipeline_stages?.length) ? (
+                    <div style={{ marginTop: 22 }}>
+                      <p style={{ margin: "0 0 10px", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#243c4f", letterSpacing: "0.06em" }}>
+                        ARQUITECTURA G01–G09 · AUDITABLE
+                      </p>
+                      <DesignProgressPanel c={c} />
+                    </div>
+                  ) : null}
+                  <div
+                    style={{
+                      background: "#fff",
+                      border: "1px solid rgba(23,23,23,0.1)",
+                      padding: "20px 22px",
+                      marginTop: 18,
+                      marginBottom: 18,
+                    }}
+                  >
+                    <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#56624b", letterSpacing: "0.08em" }}>
+                      {isSealed(c) && !phenomenonReady(c) ? "SELLO · SIN NÚCLEO Φ" : "INSTRUMENTO · SOPORTE DE CAMPO"}
+                    </p>
+                    <ul style={{ margin: "12px 0 0", paddingLeft: 18, color: "#171717", fontSize: 14, lineHeight: 1.6 }}>
+                      {isSealed(c) && !phenomenonReady(c) ? (
+                        <>
+                          <li>Documentos puede tener el informe G; no sustituye el corpus de fenómeno.</li>
+                          <li>Casos nuevos no sellan sin naming — este hueco es del flujo anterior.</li>
+                        </>
+                      ) : (
+                        <>
+                          <li>{c.survey?.question_count ?? "—"} preguntas para probar el fenómeno</li>
+                          <li>El enlace vive en Campo — evidencia humana, no el centro del Dx</li>
+                        </>
+                      )}
+                    </ul>
+                    {isSealed(c) ? (
+                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
+                        {phenomenonReady(c) ? (
+                          <button type="button" onClick={() => goSection("resolucion")} style={ctaPrimary}>
+                            Ver Resolución →
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => goSection("docs")} style={ctaPrimary}>
+                            Ir a Documentos →
+                          </button>
+                        )}
+                        <button type="button" onClick={() => goSection("mapa")} style={ctaGhost}>
+                          Auditar en Mapa →
+                        </button>
+                      </div>
+                    ) : c.case_status === "review_pending" || c.case_status === "rejected" ? (
+                      <button type="button" onClick={() => goSection("sello")} style={{ ...ctaPrimary, marginTop: 18 }}>
+                        Ir a Sello →
+                      </button>
+                    ) : c.case_status === "running" || c.case_status === "synthesis_failed" ? (
+                      <button type="button" onClick={() => goSection("sintesis")} style={{ ...ctaPrimary, marginTop: 18 }}>
+                        Ir a Síntesis →
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => goSection("resolucion")} style={{ ...ctaPrimary, marginTop: 18 }}>
+                        Siguiente: Resolución (TRIZ · motor) →
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
+          )}
+
+          {section === "resolucion" && (
+            <ResolucionSection
+              c={c}
+              onGoCampo={() => goSection("campo")}
+              onGoMapa={() => goSection("mapa")}
+              onGoFenomeno={() => goSection("metodo")}
+              canCampo={sectionUnlocked("campo", c)}
+            />
           )}
 
           {section === "campo" && (
@@ -650,18 +1137,81 @@ export function CaseWorkspace(props: Props) {
               onCopy={copySurvey}
               onRun={onRun}
               runningDiag={runningDiag}
-              onGoSintesis={() => setSection("sintesis")}
+              onGoSintesis={() => goSection("sintesis")}
             />
           )}
 
           {section === "sintesis" && (
             <div>
-              <SectionIntro
-                kicker="Motor de hallazgos"
-                title="Síntesis"
-                body="Tesis, scores y etapas de consolidación. El mapa acompaña el avance sin salirte de esta vista."
-              />
-              {(c.case_status === "running" || (c.stages ?? c.pipeline_stages)?.length > 0) && (
+              {(() => {
+                const responses = c.survey?.responses_count ?? 0;
+                const min = c.survey?.min_responses ?? 1;
+                const waitingAuto = c.case_status === "survey_open" && responses >= min;
+                const needCampo = c.case_status === "survey_open" && responses < min;
+                return (
+                  <>
+                    <SectionIntro
+                      kicker={
+                        waitingAuto
+                          ? "Paso 04 · arrancando"
+                          : needCampo
+                            ? "Paso 04 · todavía no"
+                            : "Paso 04"
+                      }
+                      title="Síntesis"
+                      body={
+                        waitingAuto
+                          ? "Mínimo de Campo alcanzado. La síntesis arranca sola; esta vista se actualiza cuando pase a running."
+                          : needCampo
+                            ? "Todavía faltan respuestas en Campo. Completá el mínimo antes de síntesis."
+                            : "Tesis, scores y consolidación de hallazgos."
+                      }
+                    />
+                    {needCampo && (
+                      <div
+                        style={{
+                          marginBottom: 16,
+                          padding: "18px 20px",
+                          background: "#fff",
+                          border: "1px solid rgba(23,23,23,0.1)",
+                        }}
+                      >
+                        <p style={{ margin: 0, fontSize: 14, color: "#54534d", lineHeight: 1.45 }}>
+                          Orden: Encargo → Método → <strong>Campo</strong> → Síntesis → Sello.
+                        </p>
+                        <button type="button" onClick={() => goSection("campo")} style={{ ...ctaPrimary, marginTop: 14 }}>
+                          Ir a Campo →
+                        </button>
+                      </div>
+                    )}
+                    {waitingAuto && (
+                      <div
+                        style={{
+                          marginBottom: 16,
+                          padding: "18px 20px",
+                          background: "#fff",
+                          border: "1px solid rgba(23,23,23,0.1)",
+                        }}
+                      >
+                        <p style={{ margin: 0, fontSize: 14, color: "#54534d", lineHeight: 1.45, display: "flex", gap: 10, alignItems: "center" }}>
+                          <Loader2 size={16} style={{ animation: "spin 1s linear infinite", flexShrink: 0 }} />
+                          Esperando auto-arranque ({responses}/{min})…
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onRun}
+                          disabled={runningDiag}
+                          style={{ ...ctaGhost, marginTop: 14 }}
+                        >
+                          {runningDiag ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={14} />}
+                          Forzar síntesis ahora
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+              {(c.case_status === "running" || c.case_status === "synthesis_failed" || hasSynthesisStages(c)) && (
                 <ProFusionPipeline caseData={c} isFetching={isFetching} />
               )}
               {isDone && (c.fusion_result || c.report_result) && (
@@ -674,19 +1224,13 @@ export function CaseWorkspace(props: Props) {
                   <SurveyAuditPanel surveyToken={c.survey.token} isPro={true} />
                 </div>
               )}
-              {!isDone && c.case_status !== "running" && !(c.stages ?? c.pipeline_stages)?.length && (
-                <EmptyHint text="Todavía no hay etapas de síntesis. Completá campo y lanzá el diagnóstico." />
-              )}
-              <div style={{ marginTop: 24, display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button type="button" onClick={() => setSection("mapa")} style={ctaGhost}>
-                  <Map size={14} /> Ampliar mapa
-                </button>
-                {canApprove && (
-                  <button type="button" onClick={() => setSection("sello")} style={ctaPrimary}>
-                    <ShieldCheck size={14} /> Abrir sello
+              {canApprove && (
+                <div style={{ marginTop: 24 }}>
+                  <button type="button" onClick={() => goSection("sello")} style={ctaPrimary}>
+                    <ShieldCheck size={14} /> Siguiente: Sello →
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -699,7 +1243,7 @@ export function CaseWorkspace(props: Props) {
               onApprove={onApprove}
               approving={approving}
               approveError={approveError}
-              onGo={(id) => setSection(id)}
+              onGo={goSection}
             />
           )}
 
@@ -708,7 +1252,7 @@ export function CaseWorkspace(props: Props) {
               c={c}
               caseId={caseId}
               onRefresh={onRefresh}
-              onGo={(id) => setSection(id)}
+              onGo={goSection}
             />
           )}
 
@@ -760,35 +1304,88 @@ function ViewTab({
   s,
   active,
   done,
+  locked,
+  gap,
+  isFocus,
+  variant = "default",
   onClick,
 }: {
   s: SectionDef;
   active: boolean;
   done: boolean;
+  locked?: boolean;
+  gap?: boolean;
+  isFocus?: boolean;
+  variant?: "default" | "core" | "support" | "explore";
   onClick: () => void;
 }) {
+  const hint = locked
+    ? "Cerrado"
+    : gap
+      ? "Hueco"
+      : isFocus
+      ? "Ahora"
+      : active && done
+        ? "Revisar"
+        : done
+          ? "Hecho"
+          : active
+            ? "Aquí"
+            : s.hint;
+
+  const isCore = variant === "core";
+  const isSupport = variant === "support";
+
   return (
     <button
       type="button"
       onClick={onClick}
+      title={
+        locked
+          ? "Se habilita más adelante en el flujo"
+          : gap
+            ? "Sellado sin este núcleo DX en el registro"
+            : undefined
+      }
       style={{
         flex: "0 0 auto",
         display: "flex",
         alignItems: "center",
-        gap: 10,
-        padding: "10px 14px",
-        border: active ? "1px solid #171717" : "1px solid rgba(23,23,23,0.1)",
-        background: active ? "#171717" : done ? "rgba(86,98,75,0.08)" : "#fff",
-        color: active ? "#f4f1ea" : "#171717",
-        cursor: "pointer",
+        gap: isSupport ? 8 : 10,
+        padding: isCore ? "12px 16px" : isSupport ? "8px 11px" : "10px 14px",
+        border: active
+          ? isCore
+            ? "1px solid #243c4f"
+            : "1px solid #171717"
+          : gap
+            ? "1px solid rgba(155,109,77,0.55)"
+            : isCore
+            ? "1px solid rgba(36,60,79,0.35)"
+            : "1px solid rgba(23,23,23,0.1)",
+        background: active
+          ? isCore
+            ? "#243c4f"
+            : "#171717"
+          : done
+            ? "rgba(86,98,75,0.08)"
+            : gap
+              ? "rgba(155,109,77,0.1)"
+            : isCore
+              ? "#fff"
+              : isSupport
+                ? "rgba(255,255,255,0.7)"
+                : "#fff",
+        color: active ? "#f4f1ea" : locked ? "#9ca3af" : gap ? "#9b6d4d" : "#171717",
+        cursor: locked ? "not-allowed" : "pointer",
         textAlign: "left",
-        minWidth: 120,
+        minWidth: isCore ? 128 : isSupport ? 96 : 110,
+        opacity: locked && !active ? 0.45 : 1,
       }}
     >
       <span
         style={{
-          width: 22,
-          height: 22,
+          width: isSupport ? 18 : 22,
+          height: isSupport ? 18 : 22,
           display: "grid",
           placeItems: "center",
           fontSize: 10,
@@ -796,15 +1393,26 @@ function ViewTab({
           border: active ? "1px solid rgba(244,241,234,0.35)" : "1px solid rgba(23,23,23,0.2)",
           background: done && !active ? "#56624b" : "transparent",
           color: done && !active ? "#f4f1ea" : "inherit",
+          flexShrink: 0,
         }}
       >
         {done && !active ? <Check size={11} /> : s.n}
       </span>
       <span>
-        <span style={{ display: "block", fontSize: 12, fontWeight: 600, fontFamily: "IBM Plex Mono, monospace" }}>
+        <span
+          style={{
+            display: "block",
+            fontSize: isCore ? 13 : isSupport ? 11 : 12,
+            fontWeight: isCore ? 700 : 600,
+            fontFamily: "IBM Plex Mono, monospace",
+            letterSpacing: isCore ? "0.02em" : undefined,
+          }}
+        >
           {s.label}
         </span>
-        <span style={{ display: "block", fontSize: 10, opacity: active ? 0.65 : 0.55, marginTop: 2 }}>{s.hint}</span>
+        <span style={{ display: "block", fontSize: 10, opacity: active ? 0.75 : gap ? 0.9 : 0.5, marginTop: 2 }}>
+          {hint}
+        </span>
       </span>
     </button>
   );
@@ -821,97 +1429,189 @@ function DocsHub({
   onRefresh: () => void;
   onGo: (s: WorkspaceSection) => void;
 }) {
-  const phenOk = Boolean(c.phenomenon?.summary?.phenomenon_named);
+  const phenOk = Boolean(
+    c.phenomenon?.summary?.phenomenon_named
+    || c.phenomenon?.named_phenomenon
+    || c.phenomenon?.convergence?.phenomenon_named,
+  );
+  const motorOk = Boolean(
+    c.phenomenon?.summary?.resolution_motor
+    || c.phenomenon?.contradiction?.motor_name,
+  );
   const sealed = ["approved", "published"].includes(c.case_status);
-  const hasSynth = Boolean(c.fusion_result || c.report_result);
-  const phenName = c.phenomenon?.summary?.phenomenon_named || "—";
+  const reviewOrSealed = sealed || c.case_status === "review_pending";
+  const phenName = c.phenomenon?.summary?.phenomenon_named || c.phenomenon?.named_phenomenon || "—";
+  const motorName = c.phenomenon?.summary?.resolution_motor || c.phenomenon?.contradiction?.motor_name || "—";
+  const exportRes = c.export_result || {};
+  const deliverablesFailed = exportRes.deliverables_status === "failed";
+  const deliverablesError = exportRes.deliverables_error as string | undefined;
 
-  const cards: {
-    id: string;
-    title: string;
-    body: string;
-    ready: boolean;
-    action?: () => void;
-    actionLabel?: string;
-  }[] = [
+  const { download, loading: dlTarget, error: dlError, setError: setDlError } = useDownloadProCase();
+  const [packBusy, setPackBusy] = useState<string | null>(null);
+  const [packError, setPackError] = useState<string | null>(null);
+
+  async function downloadBlob(path: string, fallbackName: string) {
+    const res = await apiPro.get(path, { responseType: "blob" });
+    const disp = res.headers["content-disposition"] as string | undefined;
+    const match = disp?.match(/filename="?([^"]+)"?/);
+    const name = match?.[1] || fallbackName;
+    const url = URL.createObjectURL(res.data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function downloadPack(
+    kind: "dx" | "dx-docx" | "technical" | "technical-docx" | "pdf" | "docx" | "markdown",
+  ) {
+    setPackError(null);
+    setDlError(null);
+    setPackBusy(kind);
+    try {
+      if (kind === "dx") {
+        await downloadBlob(`/pro/cases/${caseId}/download/phenomenon-internal`, "fenomeno_dx.md");
+        return;
+      }
+      if (kind === "dx-docx") {
+        await downloadBlob(`/pro/cases/${caseId}/download/phenomenon-internal/docx`, "fenomeno_dx.docx");
+        return;
+      }
+      if (kind === "technical") {
+        await downloadBlob(`/pro/cases/${caseId}/download/technical`, "solucion_tecnica.md");
+        return;
+      }
+      if (kind === "technical-docx") {
+        await downloadBlob(`/pro/cases/${caseId}/download/technical/docx`, "solucion_tecnica.docx");
+        return;
+      }
+      if (sealed) {
+        try {
+          await apiPro.post(`/pro/cases/${caseId}/generate-deliverables`);
+        } catch (e: unknown) {
+          if (axios.isAxiosError(e)) {
+            const human = humanizeApiDetail(e.response?.data?.detail);
+            throw new Error(human || "No se pudo preparar el informe ejecutivo.");
+          }
+          throw e;
+        }
+      }
+      await download(caseId, kind, c.client_name || "caso");
+      onRefresh();
+    } catch (e: unknown) {
+      let msg = e instanceof Error ? e.message : "No se pudo descargar.";
+      if (axios.isAxiosError(e) && e.response?.data instanceof Blob) {
+        try {
+          const j = JSON.parse(await e.response.data.text());
+          msg = humanizeApiDetail(j.detail) || msg;
+        } catch {
+          /* ignore */
+        }
+      }
+      setPackError(msg);
+    } finally {
+      setPackBusy(null);
+    }
+  }
+
+  const pack = [
     {
-      id: "interno",
-      title: "Análisis interno (método)",
+      id: "dx",
+      audience: "Para el equipo Sinergia",
+      kicker: phenOk ? "LISTO" : "HUECO",
+      title: "1 · DX",
+      subtitle: "Fenómeno + motor",
       body: phenOk
-        ? `Epojé, siete puntas, TRIZ y kill critic del fenómeno «${phenName}». Disponible en Método.`
-        : "Se genera cuando el fenómeno queda nombrado.",
+        ? `Lectura del método: «${phenName}»${motorOk ? ` · motor «${motorName}»` : " · aún sin motor"}. DOCX para editar · MD para texto.`
+        : "Sin fenómeno nombrado no hay DX. Completá Fenómeno primero.",
       ready: phenOk,
-      action: () => onGo("metodo"),
-      actionLabel: "Abrir Método",
+      primary: () => downloadPack("dx-docx"),
+      primaryLabel: "Descargar DOCX",
+      secondary: () => downloadPack("dx"),
+      secondaryLabel: "También MD",
+      busyKeys: ["dx", "dx-docx"] as const,
     },
     {
-      id: "campo",
-      title: "Campo / respuestas",
-      body:
-        (c.survey?.responses_count ?? 0) > 0
-          ? `${c.survey.responses_count} respuesta(s) auditables — variabilidad de rater.`
-          : "Sin respuestas aún; el paquete de evidencia está incompleto.",
-      ready: (c.survey?.responses_count ?? 0) > 0,
-      action: () => onGo("campo"),
-      actionLabel: "Abrir Campo",
-    },
-    {
-      id: "sintesis",
-      title: "Síntesis (hallazgos)",
-      body: hasSynth
-        ? "Tesis, scores y pipeline — la lectura cuantitativa del caso."
-        : "Aparece cuando corre G10–G14.",
-      ready: hasSynth,
-      action: () => onGo("sintesis"),
-      actionLabel: "Abrir Síntesis",
-    },
-    {
-      id: "mapa",
-      title: "Mapa de traza",
-      body: "Grafo filtrable: Método, TRIZ, síntesis, docs. Aquí se ve la diferenciación del caso.",
-      ready: phenOk || (c.survey?.responses_count ?? 0) > 0,
-      action: () => onGo("mapa"),
-      actionLabel: "Abrir Mapa",
-    },
-    {
-      id: "informe",
-      title: "Informe ejecutivo",
+      id: "ejecutivo",
+      audience: "Para sponsor / junta",
+      kicker: sealed ? "LISTO" : "POST-SELLO",
+      title: "2 · Ejecutivo",
+      subtitle: "Decisión de negocio",
       body: sealed
-        ? "PDF / DOCX / MD del diagnóstico listo para descargar."
-        : "Se descarga cuando el sello humano está aplicado. Mientras, explorá Método, Síntesis y Mapa.",
+        ? "Qué pasa, cuánto duele y qué decidir. Preferí PDF para enviar."
+        : "Se libera al sellar. Mientras: leé Síntesis.",
       ready: sealed,
-      action: sealed ? undefined : () => onGo("sello"),
-      actionLabel: sealed ? undefined : "Abrir Sello",
+      primary: sealed ? () => downloadPack("pdf") : () => onGo("sello"),
+      primaryLabel: sealed ? "Descargar PDF" : "Ir a Sello",
+      secondary: sealed ? () => downloadPack("docx") : () => onGo("sintesis"),
+      secondaryLabel: sealed ? "También DOCX" : "Ver Síntesis",
+      busyKeys: ["pdf", "docx", "markdown"] as const,
     },
-  ];
+    {
+      id: "tecnico",
+      audience: "Para quien implementa",
+      kicker: phenOk && motorOk && reviewOrSealed ? "LISTO" : phenOk && motorOk ? "CASI" : "HUECO",
+      title: "3 · Técnico",
+      subtitle: "Cómo se implementa",
+      body:
+        phenOk && motorOk
+          ? reviewOrSealed
+            ? `Plan anclado al motor «${motorName}». DOCX para editar · MD para texto.`
+            : "Motor listo; disponible desde revisión o sello."
+          : "Sin motor no hay solución técnica. Volvé a Resolución.",
+      ready: Boolean(phenOk && motorOk && reviewOrSealed),
+      primary: () => downloadPack("technical-docx"),
+      primaryLabel: "Descargar DOCX",
+      secondary: () => downloadPack("technical"),
+      secondaryLabel: "También MD",
+      busyKeys: ["technical", "technical-docx"] as const,
+    },
+  ] as const;
 
   return (
     <div>
       <SectionIntro
-        kicker="Descargas del caso"
+        kicker="Paquete del caso"
         title="Documentos"
-        body="Solo archivos y accesos. Los hallazgos se leen en Síntesis; el método en Método. Acá no se repite el mismo panel."
+        body="Tres roles, no tres formatos: 1 DX (equipo) · 2 Ejecutivo (sponsor) · 3 Técnico (implementación)."
       />
+
+      {(packError || dlError || deliverablesFailed) && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: "12px 14px",
+            border: "1px solid rgba(139,58,58,0.35)",
+            background: "rgba(139,58,58,0.06)",
+            color: "#8b3a3a",
+            fontSize: 13,
+            lineHeight: 1.45,
+          }}
+        >
+          {packError || dlError || deliverablesError || "Falló la generación de entregables al sellar."}
+        </div>
+      )}
 
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
-          gap: 12,
-          marginBottom: 24,
+          gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+          gap: 14,
+          marginBottom: 28,
         }}
       >
-        {cards.map((card) => (
+        {pack.map((card) => (
           <div
             key={card.id}
             style={{
-              border: "1px solid rgba(23,23,23,0.12)",
+              border: card.ready ? "1px solid rgba(36,60,79,0.35)" : "1px solid rgba(23,23,23,0.12)",
               background: card.ready ? "#fff" : "rgba(244,241,234,0.45)",
-              padding: 18,
+              padding: 20,
               display: "flex",
               flexDirection: "column",
-              gap: 10,
-              minHeight: 150,
+              gap: 8,
+              minHeight: 220,
             }}
           >
             <p
@@ -919,34 +1619,84 @@ function DocsHub({
                 margin: 0,
                 fontSize: 10,
                 fontFamily: "IBM Plex Mono, monospace",
-                color: card.ready ? "#56624b" : "#9b6d4d",
                 letterSpacing: "0.06em",
+                color: card.ready ? "#56624b" : card.kicker === "HUECO" ? "#8b3a3a" : "#9b6d4d",
               }}
             >
-              {card.ready ? "DISPONIBLE" : "PENDIENTE"}
+              {card.kicker}
             </p>
-            <h3 style={{ margin: 0, fontSize: 16, fontFamily: "Cormorant Garamond, Georgia, serif", fontWeight: 500 }}>
+            <p
+              style={{
+                margin: 0,
+                fontSize: 11,
+                fontFamily: "IBM Plex Mono, monospace",
+                color: "#243c4f",
+                letterSpacing: "0.02em",
+              }}
+            >
+              {card.audience}
+            </p>
+            <h3 style={{ margin: "4px 0 0", fontSize: 22, fontFamily: "Cormorant Garamond, Georgia, serif", fontWeight: 500, lineHeight: 1.15 }}>
               {card.title}
             </h3>
-            <p style={{ margin: 0, fontSize: 12, color: "#54534d", lineHeight: 1.45, flex: 1 }}>{card.body}</p>
-            {card.action && card.actionLabel && (
-              <button type="button" onClick={card.action} style={{ ...ctaGhost, alignSelf: "flex-start" }}>
-                {card.actionLabel}
+            <p style={{ margin: 0, fontSize: 13, color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>
+              {card.subtitle}
+            </p>
+            <p style={{ margin: "4px 0 0", fontSize: 13, color: "#54534d", lineHeight: 1.5, flex: 1 }}>{card.body}</p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+              <button
+                type="button"
+                disabled={
+                  Boolean(packBusy)
+                  || (card.id === "dx" && !card.ready)
+                  || (card.id === "tecnico" && !card.ready)
+                }
+                onClick={card.primary}
+                style={{
+                  ...ctaPrimary,
+                  opacity: card.id === "ejecutivo" || card.ready ? 1 : 0.45,
+                  cursor: card.id === "ejecutivo" || card.ready ? "pointer" : "not-allowed",
+                }}
+              >
+                {(packBusy && (card.busyKeys as readonly string[]).includes(packBusy))
+                  || (card.id === "ejecutivo" && packBusy === "pdf")
+                  || (card.id === "ejecutivo" && dlTarget === "pdf")
+                  ? "…"
+                  : card.primaryLabel}
               </button>
-            )}
+              <button
+                type="button"
+                disabled={
+                  Boolean(packBusy)
+                  || (card.id === "dx" && !card.ready)
+                  || (card.id === "tecnico" && !card.ready)
+                }
+                onClick={card.secondary}
+                style={{
+                  ...ctaGhost,
+                  opacity: card.id === "ejecutivo" || card.ready ? 1 : 0.45,
+                  cursor: card.id === "ejecutivo" || card.ready ? "pointer" : "not-allowed",
+                }}
+              >
+                {card.secondaryLabel}
+              </button>
+            </div>
           </div>
         ))}
       </div>
 
       {sealed ? (
         <div>
-          <p style={{ margin: "0 0 12px", fontSize: 12, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
-            INFORME EJECUTIVO · PDF / DOCX / MD
+          <p style={{ margin: "0 0 6px", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
+            FORMATOS DEL #2 EJECUTIVO (mismo informe · elegí el contenedor)
+          </p>
+          <p style={{ margin: "0 0 12px", fontSize: 12, color: "#54534d", lineHeight: 1.45 }}>
+            PDF = enviar · DOCX = editar · MD = texto interno. No son el DX ni el Técnico.
           </p>
           <ProResultsPanel caseData={c} caseId={caseId} onRefresh={onRefresh} showDownloads />
         </div>
       ) : (
-        <EmptyHint text="El informe descargable aparece acá después del sello. Para tesis y scores, abrí Síntesis." />
+        <EmptyHint text="Tras el sello aparecen los formatos del Ejecutivo (#2) aquí abajo. DX (#1) y Técnico (#3) están en las tarjetas de arriba." />
       )}
     </div>
   );
@@ -970,18 +1720,163 @@ function EmptyHint({ text }: { text: string }) {
   );
 }
 
+function ResolucionSection({
+  c,
+  onGoCampo,
+  onGoMapa,
+  onGoFenomeno,
+  canCampo,
+}: {
+  c: any;
+  onGoCampo: () => void;
+  onGoMapa: () => void;
+  onGoFenomeno: () => void;
+  canCampo: boolean;
+}) {
+  const phen = c.phenomenon || {};
+  const summary = phen.summary || {};
+  const ctr = phen.contradiction || {};
+  const kill = phen.kill_critic || {};
+  const loc = phen.localization || {};
+  const named = summary.phenomenon_named || phen.convergence?.phenomenon_named;
+  const tech = typeof ctr.technical === "string" ? ctr.technical : ctr.technical?.statement || ctr.technical?.description;
+  const phys = typeof ctr.physical === "string" ? ctr.physical : ctr.physical?.statement || ctr.physical?.description;
+  const motor = ctr.motor_name || summary.resolution_motor;
+  const rule = ctr.motor_rule || summary.resolution_rule;
+  const hinge = loc.hinge_question || summary.hinge_question;
+  const gates = kill.gates_passed ?? summary.gates_passed;
+  const blockers = kill.blocking_reasons || summary.blocking_reasons || [];
+  const ready = Boolean(motor || tech || phys);
+  const sealed = isSealed(c);
+
+  return (
+    <div>
+      <SectionIntro
+        kicker={
+          sealed && !named
+            ? "Paso 03 · hueco en el sello"
+            : ready
+              ? "Paso 03 · resolución"
+              : "Paso 03 · esperando"
+        }
+        title="Resolución"
+        body={
+          named
+            ? `Contradicción TRIZ y motor para «${named}». Campo solo sirve para probar o matar este motor.`
+            : sealed
+              ? "Sin fenómeno en el registro no hay TRIZ ni motor que defender. El sello no incluye la arquitectura de resolución."
+              : "Sin fenómeno nombrado aún. Completá Fenómeno primero."
+        }
+      />
+
+      {!named ? (
+        <div style={{ padding: 20, border: "1px dashed rgba(23,23,23,0.2)", background: "#fff" }}>
+          <p style={{ margin: 0, fontSize: 14, color: "#706f69", lineHeight: 1.5 }}>
+            {sealed
+              ? "Hueco del flujo anterior: se pudo sellar el informe G sin corpus Φ. En casos nuevos el naming es obligatorio antes de Campo."
+              : "La resolución aparece cuando el naming termina. Volvé a Fenómeno."}
+          </p>
+          <button type="button" onClick={onGoFenomeno} style={{ ...ctaPrimary, marginTop: 16 }}>
+            {sealed ? "Ver hueco en Fenómeno →" : "Ir a Fenómeno →"}
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 14 }}>
+          <div style={{ background: "#243c4f", color: "#f4f1ea", padding: "22px 24px" }}>
+            <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", letterSpacing: "0.1em", opacity: 0.65 }}>
+              MOTOR DE RESOLUCIÓN
+            </p>
+            <h3 style={{ margin: "10px 0 0", fontFamily: "Cormorant Garamond, Georgia, serif", fontWeight: 500, fontSize: 26, lineHeight: 1.15 }}>
+              {motor || "Motor aún no declarado"}
+            </h3>
+            {rule ? (
+              <p style={{ margin: "12px 0 0", fontSize: 14, lineHeight: 1.5, opacity: 0.88 }}>{rule}</p>
+            ) : null}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
+            <div style={{ padding: 18, border: "1px solid rgba(23,23,23,0.1)", background: "#fff" }}>
+              <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", letterSpacing: "0.08em" }}>
+                TRIZ · CONTRADICCIÓN TÉCNICA
+              </p>
+              <p style={{ margin: "10px 0 0", fontSize: 14, color: "#171717", lineHeight: 1.5 }}>
+                {tech || "Sin contradicción técnica en el registro."}
+              </p>
+            </div>
+            <div style={{ padding: 18, border: "1px solid rgba(23,23,23,0.1)", background: "#fff" }}>
+              <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", letterSpacing: "0.08em" }}>
+                TRIZ · CONTRADICCIÓN FÍSICA
+              </p>
+              <p style={{ margin: "10px 0 0", fontSize: 14, color: "#171717", lineHeight: 1.5 }}>
+                {phys || "Sin contradicción física en el registro."}
+              </p>
+            </div>
+          </div>
+
+          {hinge ? (
+            <div style={{ padding: 16, background: "#f4f1ea", borderLeft: "3px solid #56624b" }}>
+              <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d" }}>
+                PREGUNTA BISAGRA
+              </p>
+              <p style={{ margin: "8px 0 0", fontSize: 14, color: "#171717", lineHeight: 1.5 }}>{hinge}</p>
+            </div>
+          ) : null}
+
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 13, color: "#171717" }}>
+            {gates ? (
+              <>
+                <CheckCircle size={16} color="#56624b" style={{ marginTop: 2, flexShrink: 0 }} />
+                <span>Kill critic: gates OK — la lectura puede avanzar a Campo / Sello.</span>
+              </>
+            ) : (
+              <>
+                <AlertTriangle size={16} color="#9b6d4d" style={{ marginTop: 2, flexShrink: 0 }} />
+                <span>Kill critic con advertencias — revisá antes de propuesta comercial.</span>
+              </>
+            )}
+          </div>
+          {blockers.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#8b3a3a", lineHeight: 1.5 }}>
+              {blockers.map((r: string, i: number) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+          )}
+
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
+            {canCampo ? (
+              <button type="button" onClick={onGoCampo} style={ctaPrimary}>
+                Probar en Campo →
+              </button>
+            ) : (
+              <button type="button" onClick={onGoFenomeno} style={ctaPrimary}>
+                Esperar naming / Fenómeno →
+              </button>
+            )}
+            <button type="button" onClick={onGoMapa} style={ctaGhost}>
+              Ver traza en Mapa →
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EncargoSection({
   c,
   symptom,
   hyps,
   extra,
-  onGoMetodo,
+  onContinue,
+  continueLabel,
 }: {
   c: any;
   symptom: string;
   hyps: any[];
   extra: any;
-  onGoMetodo: () => void;
+  onContinue: () => void;
+  continueLabel: string;
 }) {
   const grey: string[] = c.input_payload?.grey_sources || [];
   return (
@@ -1074,8 +1969,8 @@ function EncargoSection({
       )}
 
       <div style={{ marginTop: 28, display: "flex", justifyContent: "flex-end" }}>
-        <button type="button" onClick={onGoMetodo} style={ctaPrimary}>
-          Abrir método
+        <button type="button" onClick={onContinue} style={ctaPrimary}>
+          {continueLabel}
         </button>
       </div>
     </div>
@@ -1100,6 +1995,270 @@ const metaLabel: CSSProperties = {
   textTransform: "uppercase",
 };
 
+const DESIGN_TOOLS = [
+  { id: "g01_receptor", label: "Recepción del caso" },
+  { id: "g02_configurador", label: "Configuración" },
+  { id: "g03_cienciometro", label: "Cienciometría" },
+  { id: "g04_cartografo", label: "Cartografía" },
+  { id: "g05_brechas", label: "Brechas" },
+  { id: "g06_bpmn_architect", label: "Arquitectura AS-IS" },
+  { id: "g07_cuellos", label: "Cuellos de botella" },
+  { id: "g08_optimizador", label: "Optimización" },
+  { id: "bpmn_generator", label: "Diagrama BPMN" },
+  { id: "g09a_preguntas", label: "Arquitectura de preguntas" },
+  { id: "g09b_ramificacion", label: "Lógica de ramificación" },
+  { id: "g09c_validacion", label: "Validación de integridad" },
+] as const;
+
+const COHERENCE_GATED = new Set([
+  "g03_cienciometro",
+  "g04_cartografo",
+  "g06_bpmn_architect",
+]);
+
+function DesignStageRow({
+  agent,
+  stage,
+  research,
+}: {
+  agent: (typeof DESIGN_TOOLS)[number];
+  stage?: any;
+  research: Record<string, any>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+  const status = stage?.status || "pending";
+  const done = status === "completed";
+  const active = status === "running";
+  const failed = status === "failed";
+  const canOpen = Boolean(done || failed) && Boolean(stage?.output || stage?.error || failed);
+  const dx = done || failed
+    ? explainDesignStage(agent.id, stage?.output, research)
+    : null;
+  const errText = String(stage?.error || stage?.output?.error || "").trim();
+  const recovered = Boolean(
+    stage?.output && typeof stage.output === "object" && stage.output._coherence_recovery,
+  );
+  const coherenceLine = failed && /coherencia/i.test(errText)
+    ? `No pasó coherencia: ${errText}`
+    : recovered
+      ? `Coherencia: recuperado tras desvío — ${String(stage.output._coherence_recovery).slice(0, 160)}`
+      : done && COHERENCE_GATED.has(agent.id)
+        ? "Coherencia: pasó el gate (anclado al síntoma del caso)."
+        : done
+          ? "Sin gate de coherencia en este agente (o no aplica)."
+          : null;
+
+  function downloadMd() {
+    const lines = [
+      `# ${agent.label}`,
+      "",
+      `Agente: \`${agent.id}\``,
+      `Estado: ${status}`,
+      stage?.model_used ? `Modelo: ${stage.model_used}` : "",
+      stage?.tokens_used != null ? `Tokens: ${stage.tokens_used}` : "",
+      stage?.latency_ms != null ? `Latencia: ${(stage.latency_ms / 1000).toFixed(1)}s` : "",
+      coherenceLine ? coherenceLine : "",
+      "",
+      "## Qué aportó",
+      dx?.what || "—",
+      "",
+      "## Por qué importa",
+      dx?.why || "—",
+      "",
+      "## Detalle",
+      ...(dx?.items?.length ? dx.items.map((i) => `- ${i}`) : ["- (sin ítems)"]),
+      "",
+      "## Output crudo",
+      "```json",
+      JSON.stringify(stage?.output ?? { error: errText || null }, null, 2),
+      "```",
+      "",
+    ].filter((l) => l !== "");
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${agent.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div
+      style={{
+        background: "#fff",
+        border: `1px solid ${failed ? "rgba(139,58,58,0.35)" : "rgba(23,23,23,0.1)"}`,
+        opacity: done || active || failed ? 1 : 0.45,
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => canOpen && setOpen((v) => !v)}
+        disabled={!canOpen}
+        title={canOpen ? "Ver qué aportó este agente" : undefined}
+        style={{
+          width: "100%",
+          display: "flex",
+          alignItems: "center",
+          gap: 14,
+          padding: "12px 16px",
+          background: "transparent",
+          border: "none",
+          cursor: canOpen ? "pointer" : "default",
+          textAlign: "left",
+        }}
+      >
+        {done ? (
+          <div style={{ width: 28, height: 28, background: "#56624b", display: "grid", placeItems: "center", flexShrink: 0 }}>
+            <Check size={14} color="#f4f1ea" />
+          </div>
+        ) : active ? (
+          <Loader2 size={22} style={{ color: "#243c4f", animation: "spin 1s linear infinite", flexShrink: 0 }} />
+        ) : failed ? (
+          <AlertTriangle size={18} style={{ color: "#8b3a3a", flexShrink: 0 }} />
+        ) : (
+          <div style={{ width: 28, height: 28, border: "1px solid rgba(23,23,23,0.15)", flexShrink: 0 }} />
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#171717" }}>{agent.label}</p>
+          <p style={{ margin: "4px 0 0", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
+            {failed ? "Detenido" : done ? "Listo · clic para auditar" : active ? "En curso" : "En espera"}
+            {done && stage?.tokens_used != null ? ` · ${Number(stage.tokens_used).toLocaleString()} tok` : ""}
+            {done && stage?.latency_ms != null ? ` · ${(stage.latency_ms / 1000).toFixed(1)}s` : ""}
+          </p>
+        </div>
+        {canOpen ? (
+          open ? <ChevronUp size={14} color="#706f69" /> : <ChevronDown size={14} color="#706f69" />
+        ) : null}
+      </button>
+
+      {open && (
+        <div style={{ padding: "0 16px 16px 58px", display: "grid", gap: 10 }}>
+          {dx?.what ? (
+            <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#171717", lineHeight: 1.4 }}>{dx.what}</p>
+          ) : null}
+          {dx?.why ? (
+            <p style={{ margin: 0, fontSize: 13, color: "#54534d", lineHeight: 1.45 }}>{dx.why}</p>
+          ) : null}
+          {dx?.items && dx.items.length > 0 ? (
+            <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+              {dx.items.map((item) => (
+                <li key={item} style={{ fontSize: 12, color: "#3f4a3a", lineHeight: 1.45 }}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
+          {coherenceLine ? (
+            <p
+              style={{
+                margin: 0,
+                fontSize: 12,
+                color: failed && /coherencia/i.test(errText) ? "#8b3a3a" : "#56624b",
+                lineHeight: 1.45,
+                fontFamily: "IBM Plex Mono, monospace",
+              }}
+            >
+              {coherenceLine}
+            </p>
+          ) : null}
+          {errText && failed ? (
+            <p style={{ margin: 0, fontSize: 12, color: "#8b3a3a", lineHeight: 1.45 }}>{errText}</p>
+          ) : null}
+          {(stage?.model_used || stage?.tokens_used != null) && (
+            <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
+              {stage.model_used ? `Modelo · ${stage.model_used}` : "Modelo · —"}
+              {stage.tokens_used != null ? ` · ${Number(stage.tokens_used).toLocaleString()} tok` : ""}
+              {stage.latency_ms != null ? ` · ${(stage.latency_ms / 1000).toFixed(1)}s` : ""}
+            </p>
+          )}
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+            <button
+              type="button"
+              onClick={downloadMd}
+              style={{
+                background: "transparent",
+                border: "none",
+                padding: 0,
+                fontSize: 11,
+                fontFamily: "IBM Plex Mono, monospace",
+                color: "#243c4f",
+                cursor: "pointer",
+                textDecoration: "underline",
+                textUnderlineOffset: 3,
+              }}
+            >
+              Descargar .md de este agente
+            </button>
+            {stage?.output ? (
+              <button
+                type="button"
+                onClick={() => setShowRaw((v) => !v)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
+                  fontSize: 11,
+                  fontFamily: "IBM Plex Mono, monospace",
+                  color: "#706f69",
+                  cursor: "pointer",
+                  textDecoration: "underline",
+                  textUnderlineOffset: 3,
+                }}
+              >
+                {showRaw ? "Ocultar datos crudos" : "Ver datos crudos"}
+              </button>
+            ) : null}
+          </div>
+          {showRaw && stage?.output ? (
+            <pre
+              style={{
+                margin: 0,
+                padding: 12,
+                background: "rgba(23,23,23,0.03)",
+                border: "1px solid rgba(23,23,23,0.06)",
+                fontSize: 11,
+                color: "#171717",
+                whiteSpace: "pre-wrap",
+                overflowX: "auto",
+                fontFamily: "IBM Plex Mono, monospace",
+              }}
+            >
+              {JSON.stringify(stage.output, null, 2)}
+            </pre>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DesignProgressPanel({ c }: { c: any }) {
+  const stages = (c.stages ?? c.pipeline_stages ?? []) as any[];
+  const byTool = Object.fromEntries(
+    stages.filter((s) => s.tool_name).map((s) => [s.tool_name as string, s]),
+  );
+  const research = (c.input_payload?.research_design || {}) as Record<string, any>;
+  const anyDone = DESIGN_TOOLS.some((a) => byTool[a.id]?.status === "completed" || byTool[a.id]?.status === "failed");
+
+  return (
+    <div style={{ display: "grid", gap: 8, maxWidth: 640 }}>
+      {anyDone ? (
+        <p style={{ margin: "0 0 4px", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
+          Clic en un paso Listo = qué aportó ese agente · .md y datos crudos para auditar
+        </p>
+      ) : null}
+      {DESIGN_TOOLS.map((agent) => (
+        <DesignStageRow
+          key={agent.id}
+          agent={agent}
+          stage={byTool[agent.id]}
+          research={research}
+        />
+      ))}
+    </div>
+  );
+}
+
 function CampoSection({
   c,
   surveyUrl,
@@ -1117,66 +2276,18 @@ function CampoSection({
   runningDiag: boolean;
   onGoSintesis: () => void;
 }) {
-  const designing = c.case_status === "designing" || c.survey?.status === "designing";
   const open = c.survey?.status === "open";
-  const evidence = c.evidence ?? [];
 
-  if (designing) {
+  // Campo = encuesta. El diseño G01–G09 vive en Método.
+  if (isDesigning(c) || c.case_status === "design_failed") {
     return (
       <div>
         <SectionIntro
-          kicker="Instrumento en construcción"
+          kicker="Paso 03 · aún no"
           title="Campo"
-          body="Los agentes están armando las preguntas del caso. Cuando termine, vas a poder compartir el enlace."
+          body="El instrumento todavía se arma en Método. Cuando esté listo, aquí aparece el enlace de encuesta."
         />
-        <div style={{ display: "grid", gap: 10, maxWidth: 560 }}>
-          {[
-            { id: "G09a", label: "Arquitectura de preguntas" },
-            { id: "G09b", label: "Lógica de ramificación" },
-            { id: "G09c", label: "Validación de integridad" },
-          ].map((agent, i) => {
-            const ev = evidence.find(
-              (e: any) =>
-                e.agent === agent.id ||
-                (agent.id === "G09a" && e.event_type === "survey_questions_generated")
-            );
-            const done = !!ev;
-            const active =
-              !done &&
-              (i === 0 ||
-                evidence.some((e: any) => e.agent === (i === 1 ? "G09a" : "G09b")));
-            return (
-              <div
-                key={agent.id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  padding: "16px 18px",
-                  background: "#fff",
-                  border: "1px solid rgba(23,23,23,0.1)",
-                  opacity: done || active ? 1 : 0.45,
-                }}
-              >
-                {done ? (
-                  <div style={{ width: 28, height: 28, background: "#56624b", display: "grid", placeItems: "center" }}>
-                    <Check size={14} color="#f4f1ea" />
-                  </div>
-                ) : active ? (
-                  <Loader2 size={22} style={{ color: "#243c4f", animation: "spin 1s linear infinite" }} />
-                ) : (
-                  <div style={{ width: 28, height: 28, border: "1px solid rgba(23,23,23,0.15)" }} />
-                )}
-                <div>
-                  <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#171717" }}>{agent.label}</p>
-                  <p style={{ margin: "4px 0 0", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
-                    {done ? "Listo" : active ? "En curso" : "En espera"}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <EmptyHint text="Volvé a Método — ahí corre G01–G09." />
       </div>
     );
   }
@@ -1185,21 +2296,24 @@ function CampoSection({
     return (
       <div>
         <SectionIntro kicker="Campo" title="Campo" body="Todavía no hay sesión de encuesta en este caso." />
-        <EmptyHint text="Volvé a método o esperá a que el instrumento se genere." />
+        <EmptyHint text="Volvé a Método o esperá a que el instrumento se genere." />
       </div>
     );
   }
 
   const responses = c.survey?.responses_count ?? 0;
   const min = c.survey?.min_responses ?? 1;
-  const canRun = responses > 0 && ["survey_open", "error"].includes(c.case_status);
+  const minReached = responses >= min;
+  const canForceRun =
+    (minReached && c.case_status === "survey_open")
+    || ["error", "synthesis_failed"].includes(c.case_status);
 
   return (
     <div>
       <SectionIntro
-        kicker="Recolección"
+        kicker="Paso 03 · ahora"
         title="Campo"
-        body="Distribuí el enlace, seguí las respuestas y recién entonces lanzá la síntesis. El mapa no sustituye esto."
+        body="Única acción de este paso: abrir el enlace y responder. Al llegar al mínimo, la síntesis sigue sola."
       />
 
       <div
@@ -1297,21 +2411,40 @@ function CampoSection({
         </div>
       )}
 
-      {canRun && (
+      {minReached && c.case_status === "survey_open" && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: "12px 14px",
+            borderLeft: "3px solid #56624b",
+            background: "rgba(86,98,75,0.08)",
+            fontSize: 13,
+            color: "#3f4a3a",
+          }}
+        >
+          Mínimo alcanzado ({responses}/{min}). La síntesis arranca automáticamente; no hace falta pulsar nada más.
+        </div>
+      )}
+
+      {canForceRun && (
         <button
           type="button"
           onClick={onRun}
           disabled={runningDiag}
-          style={{ ...ctaPrimary, width: "100%", minHeight: 52, display: "inline-flex", justifyContent: "center" }}
+          style={{ ...ctaGhost, width: "100%", minHeight: 48, display: "inline-flex", justifyContent: "center" }}
         >
           {runningDiag ? <Loader2 size={16} style={{ animation: "spin 1s linear infinite" }} /> : <Cpu size={16} />}
-          {runningDiag ? "Iniciando síntesis…" : "Lanzar síntesis de diagnóstico"}
+          {runningDiag
+            ? "Iniciando…"
+            : c.case_status === "survey_open"
+              ? "Forzar síntesis ahora"
+              : "Reintentar síntesis manual"}
         </button>
       )}
 
       {responses > 0 && responses < min && (
         <p style={{ margin: "12px 0 0", fontSize: 12, color: "#9b6d4d", textAlign: "center" }}>
-          Podés lanzar con {responses} respuesta(s); el mínimo declarado es {min}.
+          Progreso {responses}/{min}. Cuando llegue al mínimo, la síntesis arranca sola.
         </p>
       )}
 
@@ -1372,7 +2505,12 @@ function SelloSection({
 
   const checks = [
     { ok: Boolean(c.client_name), label: "Encargo del cliente cargado" },
-    { ok: Boolean(c.phenomenon?.summary?.phenomenon_named), label: `Fenómeno nombrado: ${phenName}` },
+    {
+      ok: Boolean(c.phenomenon?.summary?.phenomenon_named || c.phenomenon?.named_phenomenon),
+      label: c.phenomenon?.summary?.phenomenon_named || c.phenomenon?.named_phenomenon
+        ? `Fenómeno: ${phenName}`
+        : "Fenómeno nombrado (requerido)",
+    },
     { ok: responses > 0, label: `${responses} respuesta(s) de campo` },
     { ok: Boolean(thesis || fusion.scoring), label: "Síntesis con hallazgos listos" },
   ];
@@ -1420,7 +2558,7 @@ function SelloSection({
             {sealed
               ? "Ya firmaste. Podés abrir Mapa o Documentos cuando quieras."
               : rejected
-                ? "Quedó marcado como rechazado. Volvé a síntesis o método y corregí."
+                ? "Quedó marcado como rechazado. Revisá el comentario, corregí en Síntesis o Método si hace falta, y volvé a sellar acá."
                 : canApprove
                   ? "Estás confirmando coherencia consultiva: dolor, método, campo y síntesis. No estás firmando un botón de descarga."
                   : c.case_status === "running"
@@ -1570,7 +2708,7 @@ function SelloSection({
               VISTAS DEL SISTEMA
             </p>
             <ul style={{ margin: "14px 0 0", padding: "0 0 0 18px", display: "grid", gap: 10, fontSize: 13, lineHeight: 1.4 }}>
-              <li>Método — fenómeno y contradicción</li>
+              <li>Método — fenómeno y TRIZ (núcleo)</li>
               <li>Campo — evidencia</li>
               <li>Síntesis — hallazgos</li>
               <li style={{ fontWeight: 600 }}>Sello — tu firma</li>

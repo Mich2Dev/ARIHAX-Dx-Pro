@@ -50,6 +50,12 @@ interface Props {
   caseId?: string;
   analyzing?: boolean;
   onAnalyze?: () => void;
+  /** Si true, copy de núcleo Dx (no “opcional”). */
+  required?: boolean;
+  /** naming = epojé/nombre; resolution se ve en pestaña Resolución */
+  focus?: "full" | "naming";
+  /** Caso sellado sin phenomenon_named en el registro */
+  sealedGap?: boolean;
 }
 
 async function downloadMd(path: string, fallbackName: string) {
@@ -70,18 +76,28 @@ async function downloadMd(path: string, fallbackName: string) {
   }
 }
 
-export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }: Props) {
+export function ProPhenomenonPanel({
+  phenomenon,
+  caseId,
+  analyzing,
+  onAnalyze,
+  required,
+  focus = "full",
+  sealedGap = false,
+}: Props) {
   const status = analyzing ? "running" : phenomenon?.status;
   const summary = phenomenon?.summary;
   const isRunning = status === "running";
   const isFailed = status === "failed";
   const hasResult = Boolean(summary?.phenomenon_named && !isRunning && !isFailed);
+  const isRequired = required !== false;
+  const namingOnly = focus === "naming";
 
   return (
     <div
       style={{
         background: "#fff",
-        border: "1px solid rgba(23,23,23,0.1)",
+        border: sealedGap ? "1px solid rgba(155,109,77,0.45)" : "1px solid rgba(23,23,23,0.1)",
         padding: "22px 24px",
         marginBottom: 8,
       }}
@@ -105,7 +121,9 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
               color: "#9b6d4d",
             }}
           >
-            FENÓMENO · EPOJÉ → CONVERGENCIA → TRIZ → KILL CRITIC
+            {sealedGap
+              ? "FENÓMENO · NO REGISTRADO EN ESTE SELLO"
+              : "FENÓMENO · EPOJÉ → CONVERGENCIA → TRIZ → KILL CRITIC"}
           </p>
           <h3
             style={{
@@ -117,11 +135,22 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
               lineHeight: 1.1,
             }}
           >
-            {hasResult ? summary!.phenomenon_named : "Todavía sin nombrar"}
+            {hasResult
+              ? summary!.phenomenon_named
+              : sealedGap
+                ? "Sin nombre en el registro"
+                : "Todavía sin nombrar"}
           </h3>
           <p style={{ margin: "10px 0 0", fontSize: 13, color: "#706f69", lineHeight: 1.5 }}>
-            Suspendé el diagnóstico declarado del cliente, triangulá con las siete puntas y nombrá el fenómeno
-            antes de instrumentar campo o vender.
+            {sealedGap
+              ? "No digas «falta abrir Campo»: el ciclo ya está sellado. Lo que falta es el núcleo DX (Φ) en el expediente."
+              : isRequired
+              ? hasResult
+                ? namingOnly
+                  ? "Fenómeno nombrado. La contradicción TRIZ y el motor viven en Resolución."
+                  : "Núcleo Dx: epojé, siete puntas, contradicción TRIZ y motor. Campo existe para probar esta lectura."
+                : "Núcleo Dx obligatorio: sin fenómeno nombrado no se abre Campo. Epojé → 7 puntas → nombre."
+              : "Análisis de fenómeno del caso."}
           </p>
         </div>
         {onAnalyze && (
@@ -191,7 +220,7 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
           )}
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
-            {summary.resolution_motor && (
+            {!namingOnly && summary.resolution_motor && (
               <div style={{ padding: 14, border: "1px solid rgba(23,23,23,0.08)", background: "#fff" }}>
                 <p style={{ margin: 0, fontSize: 10, color: "#56624b", fontFamily: "IBM Plex Mono, monospace" }}>
                   MOTOR
@@ -204,7 +233,7 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
                 )}
               </div>
             )}
-            {summary.hinge_question && (
+            {!namingOnly && summary.hinge_question && (
               <div style={{ padding: 14, border: "1px solid rgba(23,23,23,0.08)", background: "#fff" }}>
                 <p style={{ margin: 0, fontSize: 10, color: "#56624b", fontFamily: "IBM Plex Mono, monospace" }}>
                   PREGUNTA BISAGRA
@@ -216,6 +245,7 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
             )}
           </div>
 
+          {!namingOnly && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#171717" }}>
             {summary.gates_passed ? (
               <>
@@ -229,8 +259,9 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
               </>
             )}
           </div>
+          )}
 
-          {(summary.blocking_reasons?.length ?? 0) > 0 && (
+          {!namingOnly && (summary.blocking_reasons?.length ?? 0) > 0 && (
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: "#8b3a3a", lineHeight: 1.5 }}>
               {summary.blocking_reasons!.map((r, i) => (
                 <li key={i}>{r}</li>
@@ -238,7 +269,7 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
             </ul>
           )}
 
-          {(summary.recommended_documents?.length ?? 0) > 0 && (
+          {!namingOnly && (summary.recommended_documents?.length ?? 0) > 0 && (
             <div>
               <p style={{ margin: "0 0 8px", fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d" }}>
                 DOCUMENTOS DERIVADOS
@@ -254,13 +285,13 @@ export function ProPhenomenonPanel({ phenomenon, caseId, analyzing, onAnalyze }:
             </div>
           )}
 
-          {summary.next_operational_step && (
+          {!namingOnly && summary.next_operational_step && (
             <p style={{ margin: 0, fontSize: 12, fontFamily: "IBM Plex Mono, monospace", color: "#56624b" }}>
               → {summary.next_operational_step}
             </p>
           )}
 
-          {caseId && (
+          {caseId && !namingOnly && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 4 }}>
               <button
                 type="button"

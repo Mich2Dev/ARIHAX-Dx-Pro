@@ -7,6 +7,14 @@ import {
   ShieldCheck, Hash,
 } from "lucide-react";
 import { Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, ResponsiveContainer, Tooltip as RechartsTooltip } from "recharts";
+import { PRO_STATUS_LABEL } from "@/config/theme";
+
+const PMEL_OUTCOME_LABEL: Record<string, string> = {
+  PERMIT: "Permitido",
+  DENY: "Denegado",
+  SUSPEND: "Suspendido",
+  ESCALATE: "Escalado",
+};
 
 // ── Panel PMEL / Gobernanza ───────────────────────────────────────────────────
 export function ProGovernancePanel({ caseData }: { caseData: any }) {
@@ -22,6 +30,7 @@ export function ProGovernancePanel({ caseData }: { caseData: any }) {
     outcome === "DENY"    ? "#8b3a3a" :
     outcome === "SUSPEND" ? "#8b3a3a" :
     outcome === "ESCALATE"? "#9b6d4d" : "#706f69";
+  const outcomeLabel = PMEL_OUTCOME_LABEL[outcome] ?? outcome;
 
   const packages = [
     "arhia.pmel.base.autonomy",
@@ -49,7 +58,10 @@ export function ProGovernancePanel({ caseData }: { caseData: any }) {
       }}>
         <div style={{ width: "8px", height: "8px", borderRadius: "50%", background: outcomeColor, flexShrink: 0 }} />
         <span style={{ fontSize: "12px", fontFamily: "IBM Plex Mono, monospace", fontWeight: 500, color: outcomeColor }}>
-          {outcome}
+          {outcomeLabel}
+          {outcome !== "—" && outcomeLabel !== outcome ? (
+            <span style={{ marginLeft: 8, opacity: 0.55, fontWeight: 400 }}>{outcome}</span>
+          ) : null}
         </span>
       </div>
 
@@ -178,7 +190,7 @@ export function ProExecutionMetrics({ caseData }: { caseData: any }) {
           { label: "Etapas OK",     value: `${completed}/4`,                  color: "#56624b" },
           { label: "Entregables",   value: deliverables,                       color: "#243c4f" },
           { label: "Tamaño total",  value: `${(totalSize / 1024).toFixed(1)} KB`, color: "#706f69" },
-          { label: "Estado",        value: caseData.case_status ?? "—",        color: "#9b6d4d" },
+          { label: "Estado",        value: PRO_STATUS_LABEL[caseData.case_status] ?? caseData.case_status ?? "—", color: "#9b6d4d" },
         ].map(({ label, value, color }) => (
           <div key={label} style={{ background: "#f4f1ea", padding: "12px" }}>
             <p style={{ margin: 0, fontSize: "10px", fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>{label}</p>
@@ -214,7 +226,8 @@ export function ProResultsPanel({
   const [gateChecking, setGateChecking] = useState(false);
   const [deliverableReady, setDeliverableReady] = useState(false);
   const canDownload = ["approved", "published"].includes(caseData.case_status);
-  const hasSurveyResponses = (caseData.survey?.responses_count ?? 0) > 0;
+  const deliverablesFailed = caseData.export_result?.deliverables_status === "failed";
+  const needsRegen = Boolean(gateMsg || downloadError || deliverablesFailed);
 
   useEffect(() => {
     if (!showDownloads || !canDownload) {
@@ -320,22 +333,22 @@ export function ProResultsPanel({
         <div style={{ flex: "1 1 240px", minWidth: 200 }}>
           <p style={{ margin: 0, fontSize: "14px", fontWeight: 500, color: "#f4f1ea" }}>
             {!canDownload
-              ? "Informe bloqueado hasta el sello"
+              ? "Ejecutivo (#2) bloqueado hasta el sello"
               : gateChecking
-                ? "Comprobando coherencia del informe…"
+                ? "Comprobando coherencia del ejecutivo…"
                 : gateMsg
-                  ? "Informe no disponible (control de calidad)"
+                  ? "Ejecutivo (#2) no disponible"
                   : deliverableReady
-                    ? "Informe ejecutivo disponible"
-                    : "Preparando informe…"}
+                    ? "Ejecutivo (#2) — formatos"
+                    : "Preparando ejecutivo…"}
           </p>
           <p style={{ margin: "6px 0 0", fontSize: "12px", color: "rgba(244,241,234,0.55)", lineHeight: 1.45 }}>
             {!canDownload
-              ? "El sello habilita la descarga. Mientras, revisá método y síntesis."
+              ? "El sello habilita el informe para sponsor. DX y Técnico están en las tarjetas de arriba."
               : gateMsg
                 ? gateMsg
                 : deliverableReady
-                  ? "Pasó el control de coherencia. Podés descargar PDF / DOCX / MD."
+                  ? "Mismo informe para junta: PDF (enviar) · DOCX (editar) · MD (texto). No es el DX ni el Técnico."
                   : gateChecking
                     ? "Verificamos que el contenido coincida con el caso antes de ofrecer descarga."
                     : "—"}
@@ -353,7 +366,7 @@ export function ProResultsPanel({
             </p>
           )}
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
-          {(hasSurveyResponses || gateMsg) && (
+          {needsRegen && (
             <button
               type="button"
               onClick={() => handleRegenerate().catch(() => {})}
@@ -364,9 +377,10 @@ export function ProResultsPanel({
                 background: "transparent", color: "#f4f1ea", fontSize: "11px",
                 fontFamily: "IBM Plex Mono, monospace", cursor: regenerating ? "wait" : "pointer",
               }}
+              title="Solo si el ejecutivo (#2) falló coherencia o generación"
             >
               {regenerating ? <Loader2 size={11} style={{ animation: "spin 1s linear infinite" }} /> : <Activity size={11} />}
-              Regenerar informe
+              Regenerar ejecutivo (#2)
             </button>
           )}
           {["markdown", "docx", "pdf"].map(target => {

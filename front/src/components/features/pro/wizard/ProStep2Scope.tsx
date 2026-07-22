@@ -56,6 +56,42 @@ const label: React.CSSProperties = {
   letterSpacing: "0.04em", textTransform: "uppercase",
 };
 
+const fieldHint: React.CSSProperties = {
+  margin: "0 0 6px",
+  fontSize: "11px",
+  color: "#54534d",
+  lineHeight: 1.4,
+};
+
+const fieldWarn: React.CSSProperties = {
+  margin: "6px 0 0",
+  fontSize: "11px",
+  color: "#9b6d4d",
+  lineHeight: 1.4,
+  fontFamily: "IBM Plex Mono, monospace",
+};
+
+function HypField({
+  labelText,
+  hint,
+  warn,
+  children,
+}: {
+  labelText: string;
+  hint: string;
+  warn?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div style={{ marginBottom: "10px" }}>
+      <label style={label}>{labelText}</label>
+      <p style={fieldHint}>{hint}</p>
+      {children}
+      {warn && <p style={fieldWarn}>{warn}</p>}
+    </div>
+  );
+}
+
 export function ProStep2Scope({
   data, onChange, onNext, onBack,
 }: {
@@ -111,14 +147,17 @@ export function ProStep2Scope({
         <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 500, color: "#171717", fontFamily: "Cormorant Garamond, serif" }}>
           Alcance del diagnóstico
         </h2>
-        <p style={{ margin: "6px 0 0", fontSize: "13px", color: "#706f69" }}>
-          Elija quién responde la encuesta y ancle hipótesis a incidentes reales — el sistema adapta el informe automáticamente.
+        <p style={{ margin: "6px 0 0", fontSize: "13px", color: "#706f69", lineHeight: 1.5 }}>
+          Acá definís quién responde en Campo y qué hipótesis anclan el instrumento. Sin incidente real, las preguntas salen genéricas.
         </p>
       </div>
 
       <div style={{ marginBottom: "28px" }}>
-        <p style={{ margin: "0 0 12px", fontSize: "12px", fontWeight: 500, color: "#171717", fontFamily: "IBM Plex Mono, monospace", paddingBottom: "8px", borderBottom: "1px solid rgba(23,23,23,0.1)" }}>
+        <p style={{ margin: "0 0 8px", fontSize: "12px", fontWeight: 500, color: "#171717", fontFamily: "IBM Plex Mono, monospace", paddingBottom: "8px", borderBottom: "1px solid rgba(23,23,23,0.1)" }}>
           ¿Quién responde la encuesta? *
+        </p>
+        <p style={{ margin: "0 0 12px", fontSize: "12px", color: "#706f69", lineHeight: 1.45 }}>
+          Multi-rater compara brechas entre niveles (recomendado). Una sola persona = lectura del decisor, sin triangulación.
         </p>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
           {([
@@ -184,8 +223,11 @@ export function ProStep2Scope({
       </div>
 
       <div style={{ marginBottom: "28px" }}>
-        <p style={{ margin: "0 0 12px", fontSize: "12px", fontWeight: 500, color: "#171717", fontFamily: "IBM Plex Mono, monospace", paddingBottom: "8px", borderBottom: "1px solid rgba(23,23,23,0.1)" }}>
+        <p style={{ margin: "0 0 8px", fontSize: "12px", fontWeight: 500, color: "#171717", fontFamily: "IBM Plex Mono, monospace", paddingBottom: "8px", borderBottom: "1px solid rgba(23,23,23,0.1)" }}>
           Dimensiones a evaluar *
+        </p>
+        <p style={{ margin: "0 0 12px", fontSize: "12px", color: "#706f69", lineHeight: 1.45 }}>
+          Qué temas mide la encuesta (no quién responde). Elegí 2–4 alineadas al síntoma; no marques todas «por si acaso».
         </p>
         <div className="dx-form-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
           {DIMENSIONS.map(d => {
@@ -217,7 +259,7 @@ export function ProStep2Scope({
           Hipótesis con incidente vivido *
         </p>
         <p style={{ margin: "0 0 16px", fontSize: "12px", color: "#706f69", lineHeight: 1.5 }}>
-          Cada hipótesis necesita un enunciado, qué la refutaría y un episodio concreto vivido en la operación. Sin eso el instrumento cae a preguntas genéricas.
+          Mínimo 1 completa. Ideal 2–3. Cada una necesita enunciado + qué la refutaría + un episodio real. El borde verde = lista para el motor.
         </p>
 
         {data.hypothesis_pack.map((h, i) => (
@@ -238,15 +280,19 @@ export function ProStep2Scope({
               )}
             </div>
 
-            <div style={{ marginBottom: "10px" }}>
-              <label style={label}>Enunciado (qué sospechas que limita el throughput)</label>
+            <HypField
+              labelText="Enunciado (qué sospechas que limita el throughput)"
+              hint="Sospecha operable, no diagnóstico cerrado. Nombrá el cuello."
+              warn={!h.enunciado.trim() ? "Sin enunciado claro la encuesta no sabe qué probar." : undefined}
+            >
               <input style={inp} value={h.enunciado} onChange={e => updateHyp(i, { enunciado: e.target.value })}
                 placeholder="Ej: La aprobación de cambios en producción tarda más de lo que el mercado tolera" />
-            </div>
+            </HypField>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "10px" }}>
               <div>
                 <label style={label}>Confianza</label>
+                <p style={fieldHint}>Qué tan segura está tu sospecha hoy.</p>
                 <select style={inp} value={h.confianza} onChange={e => updateHyp(i, { confianza: e.target.value as ProHypothesis["confianza"] })}>
                   <option value="ALTA">Alta</option>
                   <option value="MEDIA">Media</option>
@@ -255,6 +301,7 @@ export function ProStep2Scope({
               </div>
               <div>
                 <label style={label}>Dato duro esperado</label>
+                <p style={fieldHint}>Si la hipótesis es cierta, ¿esperás señal alta o baja?</p>
                 <select style={inp} value={h.dato_duro} onChange={e => updateHyp(i, { dato_duro: e.target.value as ProHypothesis["dato_duro"] })}>
                   <option value="ALTO">Alto (restricción presente)</option>
                   <option value="BAJO">Bajo (no es cuello)</option>
@@ -262,17 +309,24 @@ export function ProStep2Scope({
               </div>
             </div>
 
-            <div style={{ marginBottom: "10px" }}>
-              <label style={label}>Observación refutadora (qué verías si la hipótesis es falsa)</label>
+            <HypField
+              labelText="Observación refutadora (qué verías si la hipótesis es falsa)"
+              hint="Escena concreta que mataría la sospecha. Obliga al Campo a buscar evidencia en contra."
+            >
               <input style={inp} value={h.observacion_refutadora} onChange={e => updateHyp(i, { observacion_refutadora: e.target.value })}
                 placeholder="Ej: Los releases salen en menos de 48h sin escalamientos" />
-            </div>
+            </HypField>
 
-            <div>
-              <label style={label}>Incidente vivido (episodio real, con contexto)</label>
+            <HypField
+              labelText="Incidente vivido (episodio real, con contexto)"
+              hint="Un día, un pedido, un cliente, un número. Es el ancla del caso."
+              warn={h.incidente_texto.trim().length > 0 && h.incidente_texto.trim().length < 20
+                ? "Muy corto: ampliá con fecha, quién y qué pasó."
+                : undefined}
+            >
               <textarea style={txt} value={h.incidente_texto} onChange={e => updateHyp(i, { incidente_texto: e.target.value })}
                 placeholder="Ej: El martes pasado un fix crítico esperó 5 días en comité porque nadie sabía quién firmaba el despliegue..." />
-            </div>
+            </HypField>
           </div>
         ))}
 
@@ -289,9 +343,12 @@ export function ProStep2Scope({
         <p style={{ margin: "0 0 6px", fontSize: "12px", fontWeight: 500, color: "#171717", fontFamily: "IBM Plex Mono, monospace", paddingBottom: "8px", borderBottom: "1px solid rgba(23,23,23,0.1)" }}>
           Fuentes de contexto (opcional)
         </p>
+        <p style={{ margin: "0 0 12px", fontSize: "12px", color: "#706f69", lineHeight: 1.45 }}>
+          Correo, Excel, SOP, acta. No hace falta adjuntar el archivo: nombrá la fuente para anclar el caso.
+        </p>
         {data.grey_sources.map((g, i) => (
           <div key={i} style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
-            <input style={inp} value={g} onChange={e => setGrey(i, e.target.value)} placeholder={`Fuente ${i + 1}`} />
+            <input style={inp} value={g} onChange={e => setGrey(i, e.target.value)} placeholder={`Ej: Excel kits por tienda · correo Ivania 12/03`} />
           </div>
         ))}
         <button type="button" onClick={() => onChange({ ...data, grey_sources: [...data.grey_sources, ""] })}

@@ -279,3 +279,145 @@ def build_discovery_form_markdown(case: Any) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def build_technical_solution_markdown(case: Any) -> str:
+    """Paquete técnico: sistema a implementar anclado al motor (no el PDF ejecutivo)."""
+    analysis = _get_analysis(case)
+    if not _status_ok(analysis):
+        raise ValueError("Sin fenómeno completo no hay solución técnica sellable.")
+
+    payload = getattr(case, "input_payload", None) or {}
+    research = payload.get("research_design") or {}
+    summary = analysis.get("summary") or {}
+    p01 = analysis.get("p01_reception") or {}
+    p04 = analysis.get("p04_contradiction") or {}
+    p05 = analysis.get("p05_localization") or {}
+    p06 = analysis.get("p06_kill_critic") or {}
+    p07 = analysis.get("p07_derivation") or {}
+
+    client = p01.get("client_name") or getattr(case, "client_name", "Cliente")
+    phenomenon = summary.get("phenomenon_named") or "—"
+    motor = summary.get("resolution_motor") or p04.get("motor_name") or "—"
+    rule = summary.get("resolution_rule") or p04.get("motor_rule") or ""
+    next_step = summary.get("next_operational_step") or p07.get("next_operational_step") or "—"
+    hinge = summary.get("hinge_question") or p05.get("hinge_question") or ""
+    gates = bool(
+        summary.get("gates_passed")
+        if summary.get("gates_passed") is not None
+        else p06.get("gates_passed")
+    )
+    now = datetime.now().strftime("%d/%m/%Y")
+
+    def _as_dict(v: Any) -> dict:
+        return v if isinstance(v, dict) else {}
+
+    g06 = _as_dict(research.get("g06_bpmn_architect") or payload.get("g06_bpmn_architect"))
+    g07 = _as_dict(research.get("g07_cuellos") or payload.get("g07_cuellos"))
+    g08 = _as_dict(research.get("g08_optimizador") or payload.get("g08_optimizador"))
+
+    tech = p04.get("technical_contradiction") or p04.get("technical") or ""
+    if isinstance(tech, dict):
+        tech = tech.get("statement") or tech.get("description") or ""
+    phys = p04.get("physical_contradiction") or p04.get("physical") or ""
+    if isinstance(phys, dict):
+        phys = phys.get("statement") or phys.get("description") or ""
+
+    lines: list[str] = [
+        f"# Solución técnica — {client}",
+        "",
+        "*Documento de implementación · anclado al motor · no sustituye el informe ejecutivo*",
+        "",
+        "| Campo | Valor |",
+        "|---|---|",
+        f"| Cliente | {client} |",
+        f"| Fecha | {now} |",
+        f"| Fenómeno | {phenomenon} |",
+        f"| Motor | {motor} |",
+        f"| Kill critic | {'OK' if gates else 'REVISAR — no vender implementación a ciegas'} |",
+        "",
+        "---",
+        "",
+        "## 1 · Qué se implementa (y por qué)",
+        "",
+        f"Operacionaliza el motor «{motor}» frente al fenómeno «{phenomenon}».",
+        "",
+    ]
+    if rule:
+        lines += [f"**Regla del motor:** {rule}", ""]
+    if tech:
+        lines += [f"**Contradicción técnica:** {tech}", ""]
+    if phys:
+        lines += [f"**Contradicción física:** {phys}", ""]
+    if hinge:
+        lines += [f"**Pregunta bisagra:** {hinge}", ""]
+
+    lines += [
+        "## 2 · Subproceso en alcance",
+        "",
+        f"{p01.get('subprocess') or p05.get('subprocess') or '—'}",
+        "",
+        "## 3 · AS-IS",
+        "",
+    ]
+    if g06.get("process_name"):
+        lines += [f"**Proceso:** {g06['process_name']}", ""]
+    if g06.get("process_notes"):
+        lines += [str(g06["process_notes"]).strip(), ""]
+    activities = g06.get("activities") or []
+    if isinstance(activities, list) and activities:
+        lines.append("**Actividades:**")
+        for a in activities[:12]:
+            if isinstance(a, dict):
+                lines.append(f"- {a.get('name') or '—'}" + (f" · {a['lane']}" if a.get("lane") else ""))
+            else:
+                lines.append(f"- {a}")
+        lines.append("")
+    elif not g06.get("process_name"):
+        lines += ["*(Sin AS-IS persistido — auditar G06.)*", ""]
+
+    lines += ["## 4 · Cuellos priorizados", ""]
+    bottlenecks = g07.get("bottlenecks") or g07.get("cuellos") or g07.get("prioritized_bottlenecks") or []
+    if isinstance(bottlenecks, list) and bottlenecks:
+        for b in bottlenecks[:8]:
+            if isinstance(b, dict):
+                lines.append(f"- {b.get('name') or b.get('bottleneck') or b.get('title') or b}")
+            else:
+                lines.append(f"- {b}")
+        lines.append("")
+    else:
+        lines += ["*(Sin cuellos — auditar G07.)*", ""]
+
+    lines += ["## 5 · TO-BE", ""]
+    rec = g08.get("recommendation") or g08.get("recommended_option") or ""
+    if rec:
+        lines += [f"**Recomendación:** {rec}", ""]
+    options = g08.get("options") or g08.get("to_be_options") or g08.get("recommendations") or []
+    if isinstance(options, list) and options:
+        for o in options[:8]:
+            if isinstance(o, dict):
+                lines.append(f"- {o.get('name') or o.get('title') or o.get('option') or o}")
+            else:
+                lines.append(f"- {o}")
+        lines.append("")
+    elif not rec:
+        lines += ["*(Sin TO-BE — auditar G08.)*", ""]
+
+    lines += ["## 6 · Siguiente paso operativo", "", str(next_step), ""]
+
+    blockers = summary.get("blocking_reasons") or p06.get("blocking_reasons") or []
+    if isinstance(blockers, list) and blockers:
+        lines += ["## 7 · Bloqueos kill critic", ""]
+        for b in blockers:
+            lines.append(f"- {b}")
+        lines.append("")
+
+    lines += [
+        "---",
+        "",
+        "*Si el kill critic no pasó, es borrador — no orden de compra.*",
+        "",
+        "*Generado por ARHIAX Dx Pro.*",
+        "",
+    ]
+    return "\n".join(lines)

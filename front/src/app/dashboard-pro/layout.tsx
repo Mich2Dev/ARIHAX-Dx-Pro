@@ -8,6 +8,7 @@ import {
   BookOpen, ShieldCheck, Bell,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { clearAuth } from "@/lib/api/auth";
 
 const navItems = [
   { href: "/dashboard-pro",            icon: LayoutDashboard, label: "Casos" },
@@ -174,7 +175,11 @@ export default function DashboardProLayout({ children }: { children: React.React
               {user?.role ?? "consultor"}
             </p>
             <button
-              onClick={() => { localStorage.removeItem("token"); window.location.href = "/login"; }}
+              onClick={() => {
+                clearAuth();
+                localStorage.removeItem("token"); // legacy
+                window.location.href = "/login";
+              }}
               style={{
                 width: "100%", padding: "8px 10px", fontSize: "10px",
                 fontFamily: "IBM Plex Mono, monospace",

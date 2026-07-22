@@ -105,3 +105,27 @@ def test_coherence_rejects_credit_narrative():
     }
     issues = coherence_issues("g13_redactor", bad_g13, ctx)
     assert any("credit" in i or "crédito" in i for i in issues)
+
+
+def test_g06_fallback_from_case_anchors_is_coherent():
+    from api.pipeline.pro_g06_fallback import build_g06_fallback_from_case
+
+    ctx = {
+        "organization_name": "Finanzas Norte",
+        "objective": "Lentitud en cotización, requisición y liquidación",
+        "sector": "Construcción",
+        "domain": "Operaciones",
+        "subprocess": "cotización, requisición, liquidación",
+        "phenomenon_named": "Saber financiero fragmentado",
+        "paquete_hipotesis": [],
+    }
+    ctx["case_anchors"] = build_case_anchors(ctx)
+    fb = build_g06_fallback_from_case(ctx, reason="llm inventó vacaciones")
+    assert fb["_fallback_validation"] == "required"
+    assert "cotiz" in fb["process_name"].lower() or "liquid" in fb["process_name"].lower()
+    assert len(fb["activities"]) >= 15
+    # El fallback pasa el mismo gate; no existe bypass por confianza.
+    validate_output_coherence("g06_bpmn_architect", fb, ctx)
+    # Sin metadata interna, el contenido anclado conserva la coherencia.
+    plain = {k: v for k, v in fb.items() if not str(k).startswith("_")}
+    assert coherence_issues("g06_bpmn_architect", plain, ctx) == []

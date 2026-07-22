@@ -25,6 +25,7 @@ export type BrainVariant = "full" | "companion";
 export type BrainSectionHint =
   | "encargo"
   | "metodo"
+  | "resolucion"
   | "campo"
   | "sintesis"
   | "sello"
@@ -62,6 +63,7 @@ const C = {
 const SECTION_LAYER: Record<BrainSectionHint, number | null> = {
   encargo: 0,
   metodo: 1,
+  resolucion: 1,
   campo: 2,
   sintesis: 3,
   docs: 4,

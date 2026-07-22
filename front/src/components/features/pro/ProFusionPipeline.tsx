@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle, Circle, Loader2, XCircle, ChevronDown, ChevronUp, Wifi, WifiOff } from "lucide-react";
+import { CheckCircle, Circle, Loader2, XCircle, ChevronDown, ChevronUp, Wifi } from "lucide-react";
+import { explainSynthesisStage } from "@/lib/case-decision-graph";
+
+const COHERENCE_GATED = new Set(["g12_hallazgos", "g13_redactor"]);
 
 const TOOL_META: Record<string, { label: string; description: string; phase: string }> = {
   g10a_scoring:     { label: "Matrices de scoring",           phase: "Análisis",  description: "Calcula scores en 6 capas: por pregunta, dimensión, rol, compuesto, percentil y delta_sigma." },
@@ -52,32 +55,154 @@ function getSnippet(toolName: string, output: any): string | null {
     }
     case "g14_qa_control":
       return raw.qa_score != null ? `QA: ${raw.qa_score}/100 · ${raw.approved_for_rendering ? "Aprobado" : "Requiere revisión"}` : null;
+    case "scoring_engine": {
+      const notes = raw.engine_notes || raw.notes;
+      return typeof notes === "string" && notes.trim() ? notes.slice(0, 160) : null;
+    }
     default:
       return null;
   }
 }
 
+/** Lectura humana del output: para qué sirve al consultor que sella. */
+function auditHints(toolName: string, output: any): string[] {
+  if (!output || typeof output !== "object") return [];
+  const raw = output.output ?? output;
+  const hints: string[] = [];
+  switch (toolName) {
+    case "g10a_scoring": {
+      const roles = raw.role_scores || {};
+      Object.entries(roles).forEach(([role, v]: [string, any]) => {
+        if (v && (v.n_responses === 0 || v.perception === "no_data")) {
+          hints.push(`Rol «${role}»: sin respuestas — no aporta al score.`);
+        }
+      });
+      const overall = raw.scoring_summary?.overall_score ?? raw.overall_score;
+      if (overall != null) hints.unshift(`Madurez global ${overall}/100 a partir de las respuestas de Campo.`);
+      break;
+    }
+    case "scoring_engine": {
+      const notes = raw.engine_notes || raw.notes;
+      if (typeof notes === "string" && notes.trim()) hints.push(notes.trim());
+      const dims = raw.normalized_scores || raw.by_dimension || {};
+      Object.entries(dims).forEach(([dim, val]) => {
+        if (Number(val) === 0) hints.push(`${dim} = 0 (cobertura insuficiente o sin ítems).`);
+      });
+      break;
+    }
+    case "g11a_bayesiano": {
+      const c = raw.confirmed_hypotheses?.length ?? 0;
+      const r = raw.rejected_hypotheses?.length ?? 0;
+      hints.push(`Bayes actualizó las hipótesis del encargo: ${c} confirmadas, ${r} rechazadas con la evidencia de Campo.`);
+      break;
+    }
+    case "g12_hallazgos": {
+      const matrix = raw.findings_matrix || [];
+      if (!matrix.length) {
+        hints.push("Sin matriz de hallazgos en este output.");
+        break;
+      }
+      hints.push(`${matrix.length} hallazgos:`);
+      matrix.slice(0, 3).forEach((f: any, i: number) => {
+        const t = String(f?.finding || "").trim();
+        if (t) hints.push(`${f?.id || `F0${i + 1}`} · ${f?.priority || "·"} — ${t.slice(0, 120)}`);
+      });
+      break;
+    }
+    case "g14_qa_control":
+      hints.push(
+        raw.approved_for_rendering
+          ? "QA interno dejó pasar el informe a render."
+          : "QA marcó revisión — leé el score antes de firmar.",
+      );
+      break;
+    default:
+      break;
+  }
+  return hints.slice(0, toolName === "g12_hallazgos" ? 8 : 5);
+}
+
+function downloadStageMd(
+  stage: any,
+  meta: { label: string },
+  dx: { what: string; why: string; items: string[] },
+  coherenceLine: string | null,
+) {
+  const lines = [
+    `# ${meta.label}`,
+    "",
+    `Agente: \`${stage.tool_name}\``,
+    `Estado: ${stage.status || "—"}`,
+    stage.model_used ? `Modelo: ${stage.model_used}` : "",
+    stage.tokens_used != null ? `Tokens: ${stage.tokens_used}` : "",
+    stage.latency_ms != null ? `Latencia: ${(stage.latency_ms / 1000).toFixed(1)}s` : "",
+    coherenceLine || "",
+    "",
+    "## Qué aportó",
+    dx.what || "—",
+    "",
+    "## Por qué importa",
+    dx.why || "—",
+    "",
+    "## Detalle",
+    ...(dx.items?.length ? dx.items.map((i) => `- ${i}`) : ["- (sin ítems)"]),
+    "",
+    "## Output crudo",
+    "```json",
+    JSON.stringify(stage.output ?? null, null, 2),
+    "```",
+    "",
+  ].filter((l) => l !== "");
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${stage.tool_name || "stage"}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function StageRow({ stage }: { stage: any }) {
   const [open, setOpen] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
   const meta = TOOL_META[stage.tool_name] ?? { label: stage.tool_name, description: "", phase: "" };
-  const snippet = stage.status === "completed" ? getSnippet(stage.tool_name, stage.output) : null;
   const isRunning = stage.status === "running";
   const isPending = stage.status === "pending" || !stage.status;
-  const isFailed  = stage.status === "failed";
+  const isFailed = stage.status === "failed";
+  const isDone = stage.status === "completed";
+  const canOpen = Boolean((isDone || isFailed) && (stage.output || stage.error || meta.description));
+  const dx = isDone || isFailed ? explainSynthesisStage(stage.tool_name, stage.output) : null;
+  const errText = String(stage?.error || stage?.output?.error || "").trim();
+  const recovered = Boolean(
+    stage?.output && typeof stage.output === "object" && stage.output._coherence_recovery,
+  );
+  const coherenceLine = isFailed && /coherencia/i.test(errText)
+    ? `No pasó coherencia: ${errText}`
+    : recovered
+      ? `Coherencia: recuperado tras desvío — ${String(stage.output._coherence_recovery).slice(0, 160)}`
+      : isDone && COHERENCE_GATED.has(stage.tool_name)
+        ? "Coherencia: pasó el gate (anclado al caso)."
+        : isDone
+          ? "Sin gate de coherencia en este agente (o no aplica)."
+          : null;
+  const snippet = isDone ? getSnippet(stage.tool_name, stage.output) : null;
+  const hints = isDone ? auditHints(stage.tool_name, stage.output) : [];
   const phaseStyle = PHASE_COLORS[meta.phase] ?? { bg: "rgba(23,23,23,0.06)", text: "#706f69" };
 
   return (
     <div style={{ background: isRunning ? "rgba(36,60,79,0.04)" : "transparent", borderLeft: isRunning ? "2px solid #243c4f" : "2px solid transparent" }}>
       <button
-        onClick={() => (meta.description || snippet) && setOpen(o => !o)}
+        type="button"
+        onClick={() => canOpen && setOpen((o) => !o)}
+        disabled={!canOpen}
         style={{
           width: "100%", display: "flex", alignItems: "center", gap: "12px",
           padding: "10px 12px", textAlign: "left",
-          cursor: (meta.description || snippet) ? "pointer" : "default",
+          cursor: canOpen ? "pointer" : "default",
           background: "transparent", border: "none",
         }}
       >
-        {stage.status === "completed"
+        {isDone
           ? <CheckCircle size={15} style={{ color: "#56624b", flexShrink: 0 }} />
           : isRunning
           ? <Loader2 size={15} style={{ color: "#243c4f", flexShrink: 0, animation: "spin 1s linear infinite" }} />
@@ -88,8 +213,8 @@ function StageRow({ stage }: { stage: any }) {
 
         <span style={{
           flex: 1, fontSize: "13px",
-          color: isRunning ? "#243c4f" : stage.status === "completed" ? "#171717" : isFailed ? "#8b3a3a" : "#c0bdb6",
-          fontWeight: isRunning || stage.status === "completed" ? 500 : 400,
+          color: isRunning ? "#243c4f" : isDone ? "#171717" : isFailed ? "#8b3a3a" : "#c0bdb6",
+          fontWeight: isRunning || isDone ? 500 : 400,
         }}>
           {meta.label}
         </span>
@@ -105,36 +230,118 @@ function StageRow({ stage }: { stage: any }) {
         )}
 
         <div style={{ display: "flex", gap: "8px", fontSize: "11px", color: "#c0bdb6", flexShrink: 0, fontFamily: "IBM Plex Mono, monospace" }}>
-          {stage.tokens_used && <span>{stage.tokens_used.toLocaleString()} tok</span>}
-          {stage.latency_ms && <span>{(stage.latency_ms / 1000).toFixed(1)}s</span>}
+          {stage.tokens_used ? <span>{Number(stage.tokens_used).toLocaleString()} tok</span> : null}
+          {stage.latency_ms ? <span>{(stage.latency_ms / 1000).toFixed(1)}s</span> : null}
         </div>
 
-        {(meta.description || snippet) && !isPending && (
+        {canOpen ? (
           open
             ? <ChevronUp size={12} style={{ color: "rgba(23,23,23,0.3)", flexShrink: 0 }} />
             : <ChevronDown size={12} style={{ color: "rgba(23,23,23,0.3)", flexShrink: 0 }} />
-        )}
+        ) : null}
       </button>
 
       {open && (
-        <div style={{ padding: "0 12px 12px 40px", display: "grid", gap: "6px" }}>
-          {meta.description && (
-            <p style={{ margin: 0, fontSize: "12px", color: "#706f69", lineHeight: 1.5 }}>{meta.description}</p>
+        <div style={{ padding: "0 12px 12px 40px", display: "grid", gap: "8px" }}>
+          <p style={{ margin: 0, fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", letterSpacing: "0.06em" }}>
+            EN ESTE CASO
+          </p>
+          {dx?.what ? (
+            <p style={{ margin: 0, fontSize: "13px", fontWeight: 600, color: "#171717", lineHeight: 1.4 }}>{dx.what}</p>
+          ) : snippet ? (
+            <p style={{ margin: 0, fontSize: "13px", fontWeight: 600, color: "#171717" }}>{snippet}</p>
+          ) : null}
+          {dx?.why ? (
+            <p style={{ margin: 0, fontSize: "13px", color: "#54534d", lineHeight: 1.5 }}>{dx.why}</p>
+          ) : meta.description ? (
+            <p style={{ margin: 0, fontSize: "13px", color: "#54534d", lineHeight: 1.5 }}>{meta.description}</p>
+          ) : null}
+          {dx?.items && dx.items.length > 0 ? (
+            <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+              {dx.items.map((h) => (
+                <li key={h} style={{ fontSize: 12, color: "#3f4a3a", lineHeight: 1.45 }}>{h}</li>
+              ))}
+            </ul>
+          ) : hints.length > 0 ? (
+            <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+              {hints.map((h) => (
+                <li key={h} style={{ fontSize: 12, color: "#3f4a3a", lineHeight: 1.45 }}>{h}</li>
+              ))}
+            </ul>
+          ) : null}
+          {coherenceLine ? (
+            <p
+              style={{
+                margin: 0,
+                fontSize: 12,
+                color: isFailed && /coherencia/i.test(errText) ? "#8b3a3a" : "#56624b",
+                lineHeight: 1.45,
+                fontFamily: "IBM Plex Mono, monospace",
+              }}
+            >
+              {coherenceLine}
+            </p>
+          ) : null}
+          {errText && isFailed ? (
+            <p style={{ margin: 0, fontSize: 12, color: "#8b3a3a", lineHeight: 1.45 }}>{errText}</p>
+          ) : null}
+          {(stage.model_used || stage.tokens_used != null) && (
+            <p style={{ margin: 0, fontSize: "10px", color: "#706f69", fontFamily: "IBM Plex Mono, monospace" }}>
+              {stage.model_used ? `Modelo · ${stage.model_used}` : "Modelo · —"}
+              {stage.tokens_used != null ? ` · ${Number(stage.tokens_used).toLocaleString()} tok` : ""}
+              {stage.latency_ms != null ? ` · ${(stage.latency_ms / 1000).toFixed(1)}s` : ""}
+            </p>
           )}
-          {snippet && (
-            <p style={{ margin: 0, fontSize: "12px", fontWeight: 500, color: "#56624b", fontFamily: "IBM Plex Mono, monospace" }}>{snippet}</p>
-          )}
-          {stage.model_used && (
-            <p style={{ margin: 0, fontSize: "10px", color: "#c0bdb6", fontFamily: "IBM Plex Mono, monospace" }}>Modelo: {stage.model_used}</p>
-          )}
-          {stage.output && (
-            <div style={{ marginTop: "8px", padding: "12px", background: "rgba(23,23,23,0.03)", border: "1px solid rgba(23,23,23,0.06)" }}>
-              <p style={{ margin: "0 0 8px", fontSize: "10px", fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", fontWeight: 600 }}>OUTPUT DATA & REASONING</p>
-              <pre style={{ margin: 0, fontSize: "11px", color: "#171717", whiteSpace: "pre-wrap", overflowX: "auto", fontFamily: "IBM Plex Mono, monospace" }}>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+            {dx ? (
+              <button
+                type="button"
+                onClick={() => downloadStageMd(stage, meta, dx, coherenceLine)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
+                  fontSize: 11,
+                  fontFamily: "IBM Plex Mono, monospace",
+                  color: "#243c4f",
+                  cursor: "pointer",
+                  textDecoration: "underline",
+                  textUnderlineOffset: 3,
+                }}
+              >
+                Descargar .md de este agente
+              </button>
+            ) : null}
+            {stage.output ? (
+              <button
+                type="button"
+                onClick={() => setShowRaw((v) => !v)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
+                  fontSize: 11,
+                  fontFamily: "IBM Plex Mono, monospace",
+                  color: "#706f69",
+                  cursor: "pointer",
+                  textDecoration: "underline",
+                  textUnderlineOffset: 3,
+                }}
+              >
+                {showRaw ? "Ocultar datos crudos" : "Ver datos crudos (auditoría técnica)"}
+              </button>
+            ) : null}
+          </div>
+          {showRaw && stage.output ? (
+            <div style={{ marginTop: 4, padding: 12, background: "rgba(23,23,23,0.03)", border: "1px solid rgba(23,23,23,0.06)" }}>
+              <p style={{ margin: "0 0 8px", fontSize: 10, fontFamily: "IBM Plex Mono, monospace", color: "#9b6d4d", fontWeight: 600 }}>
+                DATOS CRUDOS · no es el informe al cliente
+              </p>
+              <pre style={{ margin: 0, fontSize: 11, color: "#171717", whiteSpace: "pre-wrap", overflowX: "auto", fontFamily: "IBM Plex Mono, monospace" }}>
                 {JSON.stringify(stage.output, null, 2)}
               </pre>
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>
@@ -239,7 +446,7 @@ export function ProFusionPipeline({ caseData, isFetching }: { caseData: any; isF
       </div>
 
       <p style={{ margin: "12px 0 0", fontSize: "10px", color: "rgba(23,23,23,0.3)", textAlign: "center", fontFamily: "IBM Plex Mono, monospace" }}>
-        Haz clic en un módulo completado para ver su razonamiento
+        Clic = qué aportó en este caso · .md y datos crudos para auditar (igual que Fenómeno)
       </p>
     </div>
   );

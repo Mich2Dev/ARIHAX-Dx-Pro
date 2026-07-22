@@ -177,12 +177,31 @@ def _check_drift(anchors: dict[str, Any], text: str) -> list[str]:
     return issues
 
 
+def _token_present(token: str, text: str) -> bool:
+    """Match exact token or stem (evita falsos negativos por flexión: cotización/cotizar)."""
+    if not token or not text:
+        return False
+    if token in text:
+        return True
+    if len(token) >= 6:
+        stem = token[: max(5, len(token) - 2)]
+        if stem in text:
+            return True
+    return False
+
+
 def _check_anchor_overlap(anchors: dict[str, Any], text: str, *, min_hits: int = 2) -> list[str]:
     raw_tokens = anchors.get("tokens") or ()
     tokens = raw_tokens if isinstance(raw_tokens, set) else set(raw_tokens)
     if len(tokens) < 2:
         return []
-    hits = sum(1 for t in tokens if t in text)
+    # Prioriza tokens del subproceso/síntoma (más discriminantes que sector genérico).
+    preferred_src = " ".join(
+        str(anchors.get(k) or "") for k in ("subprocess", "symptom", "phenomenon_named")
+    )
+    preferred = _tokens(preferred_src) & tokens
+    pool = preferred if len(preferred) >= 2 else tokens
+    hits = sum(1 for t in pool if _token_present(t, text))
     if hits < min_hits:
         return [
             f"poca relación con el síntoma del cliente ({hits}/{min_hits} términos clave)"
@@ -193,11 +212,22 @@ def _check_anchor_overlap(anchors: dict[str, Any], text: str, *, min_hits: int =
 def _check_g06_process(anchors: dict[str, Any], output: dict) -> list[str]:
     issues: list[str] = []
     name = str(output.get("process_name") or "")
+    notes = str(output.get("process_notes") or "")
     activities = output.get("activities") or []
-    act_text = " ".join(
-        str(a.get("name") or "") for a in activities if isinstance(a, dict)
-    )
-    blob = _normalize(f"{name} {act_text}")
+    act_parts: list[str] = []
+    for a in activities:
+        if not isinstance(a, dict):
+            continue
+        act_parts.append(str(a.get("name") or ""))
+        act_parts.append(str(a.get("lane") or ""))
+        for p in a.get("pain_points") or []:
+            act_parts.append(str(p))
+    pools = output.get("pools") or []
+    for pool in pools:
+        if isinstance(pool, dict):
+            act_parts.append(str(pool.get("name") or ""))
+            act_parts.extend(str(x) for x in (pool.get("lanes") or []))
+    blob = _normalize(f"{name} {notes} {' '.join(act_parts)}")
     issues.extend(_check_drift(anchors, blob))
     issues.extend(_check_anchor_overlap(anchors, blob, min_hits=2))
     return issues
@@ -252,8 +282,6 @@ def coherence_issues(tool_name: str, output: Any, context: dict[str, Any]) -> li
 
 def validate_output_coherence(tool_name: str, output: Any, context: dict[str, Any]) -> None:
     """Fail-closed si el output del agente no está anclado al caso."""
-    if isinstance(output, dict) and output.get("_trusted_fallback"):
-        return
     issues = coherence_issues(tool_name, output, context)
     if issues:
         detail = "; ".join(dict.fromkeys(issues))

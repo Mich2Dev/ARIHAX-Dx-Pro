@@ -164,7 +164,7 @@ export default function ProReviewsPage() {
   });
 
   const all: any[] = data?.items ?? [];
-  const pending = all.filter(c => c.case_status === "review_ready");
+  const pending = all.filter(c => c.case_status === "review_pending" || c.case_status === "review_ready");
   const recent  = all.filter(c => ["approved", "published", "rejected"].includes(c.case_status)).slice(0, 5);
 
   async function handleAction(id: string, action: string, comment?: string) {

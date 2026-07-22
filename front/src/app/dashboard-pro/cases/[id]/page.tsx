@@ -18,9 +18,9 @@ export default function ProCaseDetailPage() {
     refetchInterval: (q: any) => {
       const data = q.state.data;
       const status = data?.case_status;
-      if (status === "running") return 5000;
+      if (status === "running" || status === "design_recovering" || status === "naming" || status === "designing") return 4000;
       if (data?.phenomenon?.status === "running") return 4000;
-      if (status === "survey_open" || data?.survey?.status === "designing") return 4000;
+      if (status === "survey_open" || status === "naming_failed" || data?.survey?.status === "designing") return 4000;
       if (!data) return 6000;
       return false;
     },
@@ -57,6 +57,18 @@ export default function ProCaseDetailPage() {
     },
     onError: (err: any) => {
       alert(err.message || "Error al analizar el fenómeno.");
+    },
+  });
+
+  const recoverMutation = useMutation({
+    mutationFn: () => apiPro.post(`/pro/cases/${id}/recover`).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pro-case", id] });
+      qc.invalidateQueries({ queryKey: ["pro-cases"] });
+    },
+    onError: (err: any) => {
+      const detail = err.response?.data?.detail;
+      alert(typeof detail === "string" ? detail : detail?.message || "No se pudo recuperar la arquitectura.");
     },
   });
 
@@ -111,6 +123,8 @@ export default function ProCaseDetailPage() {
       analyzing={analyzeMutation.isPending}
       onRun={() => runMutation.mutate()}
       runningDiag={runMutation.isPending}
+      onRecover={() => recoverMutation.mutate()}
+      recovering={recoverMutation.isPending}
       onApprove={(action) => approvalMutation.mutate({ action, comment: reviewComment })}
       approving={approvalMutation.isPending}
       approveError={approvalMutation.isError}

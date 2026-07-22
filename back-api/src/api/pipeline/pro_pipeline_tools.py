@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from api.pipeline.hypothesis_pack import build_hypothesis_pack, g05_from_paquete
@@ -19,9 +20,15 @@ from api.pipeline.pro_g13_fallback import (
     build_g13_fallback_minimal,
     coerce_tool_dict,
 )
+from api.pipeline.pro_g06_fallback import build_g06_fallback_from_case
+from api.pipeline.pro_g03_fallback import build_g03_fallback_from_case
+from api.pipeline.pro_g01_fallback import build_g01_fallback_from_case
+from api.pipeline.pro_g12_fallback import build_g12_fallback_from_case
 from api.pipeline.pro_survey_roles import available_role_labels
 
 log = logging.getLogger("arhiax.pipeline.pro")
+
+StageCheckpoint = Callable[[list[dict], dict], Awaitable[None]]
 
 RESEARCH_DESIGN_TOOLS: list[str] = [
     "g01_receptor",
@@ -211,6 +218,312 @@ def _apply_g13_fallback(context: dict) -> dict[str, Any]:
     return build_g13_fallback_minimal(context)
 
 
+async def _run_g01_receptor(
+    executor: Any,
+    context: dict,
+    stages: list[dict],
+    idx: int,
+    timeout: float,
+    tool_results: dict[str, dict],
+) -> None:
+    """G01: Gemini; si JSON inválido tras reintentos del executor, mandato anclado al intake."""
+    tool_name = "g01_receptor"
+    stages[idx]["status"] = "running"
+    res: dict[str, Any] | None = None
+    output: dict[str, Any] | None = None
+    used_fallback = False
+    last_reason = ""
+
+    try:
+        res = await asyncio.wait_for(
+            executor.run_tool(tool_name, context, {}),
+            timeout=timeout,
+        )
+        candidate = res.get("output", {})
+        if isinstance(candidate, dict) and not candidate.get("error") and "raw_output" not in candidate:
+            output = candidate
+        else:
+            last_reason = str((candidate or {}).get("error") or "output inválido")
+    except PipelineStageFailureError as exc:
+        last_reason = exc.reason
+        log.warning("G01 rechazado (%s) — usando fallback anclado", last_reason[:160])
+    except asyncio.TimeoutError:
+        last_reason = f"timeout {timeout}s"
+        log.warning("G01 timeout — usando fallback anclado")
+    except Exception as exc:
+        last_reason = str(exc)
+        log.warning("G01 error (%s) — usando fallback anclado", last_reason[:160])
+
+    if output is None:
+        output = build_g01_fallback_from_case(context, reason=last_reason or "llm_desvio")
+        used_fallback = True
+        res = {
+            "tool": tool_name,
+            "model_used": "deterministic-g01-fallback",
+            "tokens_used": 0,
+            "latency_ms": 0,
+            "output": output,
+        }
+        log.info(
+            "G01 recuperado con mandato anclado al intake: %s",
+            (last_reason or "")[:160],
+        )
+
+    context[tool_name] = output
+    tool_results[tool_name] = res or {"tool": tool_name, "output": output}
+    stages[idx].update({
+        "status": "completed",
+        "model_used": (res or {}).get("model_used"),
+        "tokens_used": (res or {}).get("tokens_used"),
+        "latency_ms": (res or {}).get("latency_ms"),
+        "output": output,
+        **(
+            {
+                "recovery": "case_anchor_fallback",
+                "first_failure": (last_reason or "")[:240],
+            }
+            if used_fallback
+            else {}
+        ),
+    })
+
+
+async def _run_g03_cienciometro(
+    executor: Any,
+    context: dict,
+    stages: list[dict],
+    idx: int,
+    timeout: float,
+    tool_results: dict[str, dict],
+) -> None:
+    """G03: Gemini con reintento anclado; si sigue genérico, fallback al síntoma (no tumba diseño)."""
+    tool_name = "g03_cienciometro"
+    stages[idx]["status"] = "running"
+    res: dict[str, Any] | None = None
+    output: dict[str, Any] | None = None
+    used_fallback = False
+    last_reason = ""
+    first_fail_reason = ""
+
+    subprocess = str(context.get("subprocess") or context.get("objective") or "síntoma")
+    for attempt in range(2):
+        if attempt > 0 and last_reason:
+            context["coherence_retry_note"] = (
+                f"REINTENTO {attempt + 1}: rechazado por {last_reason}. "
+                f"OBLIGATORIO: repetí en scientific_consensus y key_finding palabras de "
+                f"«{subprocess}» y del síntoma. Prohibida literatura genérica de calidad/ISO "
+                "sin esos términos. Prohibido vacaciones/onboarding/crédito/RRHH."
+            )
+        try:
+            res = await asyncio.wait_for(
+                executor.run_tool(tool_name, context, {}),
+                timeout=timeout,
+            )
+            candidate = res.get("output", {})
+            if isinstance(candidate, dict) and not candidate.get("error"):
+                validate_output_coherence(tool_name, candidate, context)
+                output = candidate
+                break
+            last_reason = str((candidate or {}).get("error") or "output inválido")
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+        except PipelineStageFailureError as exc:
+            last_reason = exc.reason
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+            log.warning("G03 intento %s rechazado (%s)", attempt + 1, last_reason[:160])
+        except asyncio.TimeoutError:
+            last_reason = f"timeout {timeout}s"
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+            log.warning("G03 intento %s timeout", attempt + 1)
+        except Exception as exc:
+            last_reason = str(exc)
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+            log.warning("G03 intento %s error (%s)", attempt + 1, last_reason[:160])
+
+    if output is None:
+        output = build_g03_fallback_from_case(
+            context,
+            reason=first_fail_reason or last_reason or "llm_desvio",
+        )
+        validate_output_coherence(tool_name, output, context)
+        used_fallback = True
+        res = {
+            "tool": tool_name,
+            "model_used": "deterministic-g03-fallback",
+            "tokens_used": 0,
+            "latency_ms": 0,
+            "output": output,
+        }
+        log.info(
+            "G03 recuperado con cienciometría anclada al caso (sin tumbar pipeline): %s",
+            (first_fail_reason or last_reason or "")[:160],
+        )
+
+    context[tool_name] = output
+    tool_results[tool_name] = res or {"tool": tool_name, "output": output}
+    stages[idx].update({
+        "status": "completed",
+        "model_used": (res or {}).get("model_used"),
+        "tokens_used": (res or {}).get("tokens_used"),
+        "latency_ms": (res or {}).get("latency_ms"),
+        "output": output,
+        **(
+            {
+                "recovery": "case_anchor_fallback",
+                "first_failure": (first_fail_reason or last_reason or "")[:240],
+            }
+            if used_fallback
+            else {}
+        ),
+    })
+    context.pop("coherence_retry_note", None)
+
+
+async def _run_g06_bpmn_architect(
+    executor: Any,
+    context: dict,
+    stages: list[dict],
+    idx: int,
+    timeout: float,
+    tool_results: dict[str, dict],
+) -> None:
+    """G06: Gemini con reintento; si sigue desvio, AS-IS anclado al caso (no tumba el pipeline)."""
+    tool_name = "g06_bpmn_architect"
+    stages[idx]["status"] = "running"
+    res: dict[str, Any] | None = None
+    output: dict[str, Any] | None = None
+    used_fallback = False
+    last_reason = ""
+
+    for attempt in range(2):
+        if attempt > 0 and last_reason:
+            context["coherence_retry_note"] = (
+                f"REINTENTO {attempt + 1}: rechazado por {last_reason}. "
+                f"Modelá SOLO ({context.get('subprocess') or context.get('objective') or 'síntoma'}). "
+                "Prohibido vacaciones/onboarding/crédito/RRHH genérico. "
+                "Usá palabras del síntoma en process_name y activities."
+            )
+        try:
+            res = await asyncio.wait_for(
+                executor.run_tool(tool_name, context, {}),
+                timeout=timeout,
+            )
+            candidate = res.get("output", {})
+            if isinstance(candidate, dict) and not candidate.get("error"):
+                validate_output_coherence(tool_name, candidate, context)
+                output = candidate
+                break
+            last_reason = str((candidate or {}).get("error") or "output inválido")
+        except PipelineStageFailureError as exc:
+            last_reason = exc.reason
+            log.warning("G06 intento %s rechazado (%s)", attempt + 1, last_reason[:160])
+        except asyncio.TimeoutError:
+            last_reason = f"timeout {timeout}s"
+            log.warning("G06 intento %s timeout", attempt + 1)
+        except Exception as exc:
+            last_reason = str(exc)
+            log.warning("G06 intento %s error (%s)", attempt + 1, last_reason[:160])
+
+    if output is None:
+        output = build_g06_fallback_from_case(context, reason=last_reason or "llm_desvio")
+        validate_output_coherence(tool_name, output, context)
+        used_fallback = True
+        res = {
+            "tool": tool_name,
+            "model_used": "deterministic-g06-fallback",
+            "tokens_used": 0,
+            "latency_ms": 0,
+            "output": output,
+        }
+        log.info(
+            "G06 recuperado con AS-IS anclado al caso (sin tumbar pipeline): %s",
+            (last_reason or "")[:160],
+        )
+
+    context[tool_name] = output
+    tool_results[tool_name] = res or {"tool": tool_name, "output": output}
+    stages[idx].update({
+        "status": "completed",
+        "model_used": (res or {}).get("model_used"),
+        "tokens_used": (res or {}).get("tokens_used"),
+        "latency_ms": (res or {}).get("latency_ms"),
+        "output": output,
+        **({"recovery": "case_anchor_fallback"} if used_fallback else {}),
+    })
+    context.pop("coherence_retry_note", None)
+
+
+async def _run_g12_hallazgos(
+    executor: Any,
+    context: dict,
+    stages: list[dict],
+    idx: int,
+    timeout: float,
+    tool_results: dict[str, dict],
+) -> None:
+    """G12: dos intentos LLM; si sigue el desvío, matriz anclada al caso."""
+    tool_name = "g12_hallazgos"
+    stages[idx]["status"] = "running"
+    res: dict[str, Any] | None = None
+    output: dict[str, Any] | None = None
+    used_fallback = False
+    last_reason = ""
+
+    for attempt in range(2):
+        if attempt > 0 and last_reason:
+            context["coherence_retry_note"] = (
+                f"REINTENTO {attempt + 1}: rechazado por {last_reason}. "
+                f"Solo hallazgos sobre ({context.get('subprocess') or context.get('objective')}). "
+                "Prohibido crédito/vacaciones/onboarding/RRHH genérico."
+            )
+        try:
+            res = await asyncio.wait_for(
+                executor.run_tool(tool_name, context, {}),
+                timeout=timeout,
+            )
+            candidate = res.get("output", {})
+            if isinstance(candidate, dict) and not candidate.get("error"):
+                validate_output_coherence(tool_name, candidate, context)
+                output = candidate
+                break
+            last_reason = str((candidate or {}).get("error") or "output inválido")
+        except PipelineStageFailureError as exc:
+            last_reason = exc.reason
+            log.warning("G12 intento %s rechazado (%s)", attempt + 1, last_reason[:160])
+        except asyncio.TimeoutError:
+            last_reason = f"timeout {timeout}s"
+        except Exception as exc:
+            last_reason = str(exc)
+
+    if output is None:
+        output = build_g12_fallback_from_case(context, reason=last_reason or "llm_desvio")
+        validate_output_coherence(tool_name, output, context)
+        used_fallback = True
+        res = {
+            "tool": tool_name,
+            "model_used": "deterministic-g12-fallback",
+            "tokens_used": 0,
+            "latency_ms": 0,
+            "output": output,
+        }
+        log.info("G12 recuperado con hallazgos anclados: %s", (last_reason or "")[:160])
+
+    context[tool_name] = output
+    tool_results[tool_name] = res or {"tool": tool_name, "output": output}
+    stages[idx].update({
+        "status": "completed",
+        "model_used": (res or {}).get("model_used"),
+        "tokens_used": (res or {}).get("tokens_used"),
+        "latency_ms": (res or {}).get("latency_ms"),
+        "output": output,
+        **({"recovery": "case_anchor_fallback"} if used_fallback else {}),
+    })
+    context.pop("coherence_retry_note", None)
+
+
 async def _run_g13_redactor(
     executor: Any,
     context: dict,
@@ -295,12 +608,17 @@ async def run_tool_chain(
     stages: list[dict],
     stage_offset: int = 0,
     default_timeout: float = 120.0,
+    checkpoint: StageCheckpoint | None = None,
 ) -> tuple[dict[str, dict], list[dict]]:
     """
     Ejecuta herramientas en secuencia, actualizando stages in-place.
     Retorna (tool_results, stages).
     """
     tool_results: dict[str, dict] = {}
+
+    async def save(stage: dict) -> None:
+        if checkpoint is not None:
+            await checkpoint(stages, stage)
 
     for i, tool_name in enumerate(tools):
         idx = stage_offset + i
@@ -316,7 +634,68 @@ async def run_tool_chain(
             })
 
         stages[idx]["status"] = "running"
+        await save(stages[idx])
         timeout = TOOL_TIMEOUTS.get(tool_name, default_timeout)
+
+        if tool_name == "g01_receptor":
+            try:
+                await _run_g01_receptor(
+                    executor, context, stages, idx, timeout, tool_results
+                )
+            except Exception as exc:
+                exc_msg = str(exc)
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            await save(stages[idx])
+            continue
+
+        if tool_name == "g03_cienciometro":
+            try:
+                await _run_g03_cienciometro(
+                    executor, context, stages, idx, timeout, tool_results
+                )
+            except Exception as exc:
+                exc_msg = str(exc)
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            await save(stages[idx])
+            continue
+
+        if tool_name == "g06_bpmn_architect":
+            try:
+                await _run_g06_bpmn_architect(
+                    executor, context, stages, idx, timeout, tool_results
+                )
+            except Exception as exc:
+                exc_msg = str(exc)
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            await save(stages[idx])
+            continue
+
+        if tool_name == "g12_hallazgos":
+            try:
+                await _run_g12_hallazgos(
+                    executor, context, stages, idx, timeout, tool_results
+                )
+            except Exception as exc:
+                exc_msg = str(exc)
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            await save(stages[idx])
+            continue
 
         if tool_name == "g13_redactor":
             try:
@@ -327,13 +706,16 @@ async def run_tool_chain(
                 context[tool_name] = {"error": exc.reason}
                 tool_results[tool_name] = {"error": exc.reason}
                 stages[idx].update({"status": "failed", "output": {"error": exc.reason}})
+                await save(stages[idx])
                 raise
             except Exception as exc:
                 exc_msg = str(exc)
                 context[tool_name] = {"error": exc_msg}
                 tool_results[tool_name] = {"error": exc_msg}
                 stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
                 raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            await save(stages[idx])
             continue
 
         max_attempts = 2 if tool_name == "g12_hallazgos" else 1
@@ -365,6 +747,7 @@ async def run_tool_chain(
                         "output": output,
                     })
                     context.pop("coherence_retry_note", None)
+                    await save(stages[idx])
                     break
                 except PipelineStageFailureError as exc:
                     last_coherence_exc = exc
@@ -375,17 +758,20 @@ async def run_tool_chain(
             context[tool_name] = {"error": exc_msg}
             tool_results[tool_name] = {"error": exc_msg}
             stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+            await save(stages[idx])
             raise PipelineStageFailureError(tool_name, exc_msg)
         except PipelineStageFailureError as exc:
             context[tool_name] = {"error": exc.reason}
             tool_results[tool_name] = {"error": exc.reason}
             stages[idx].update({"status": "failed", "output": {"error": exc.reason}})
+            await save(stages[idx])
             raise
         except Exception as exc:
             exc_msg = str(exc)
             context[tool_name] = {"error": exc_msg}
             tool_results[tool_name] = {"error": exc_msg}
             stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+            await save(stages[idx])
             raise PipelineStageFailureError(tool_name, exc_msg) from exc
 
     return tool_results, stages
