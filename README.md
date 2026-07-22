@@ -1,19 +1,19 @@
 # ARHIAX Dx Pro — Rama `dev`
 
-> **⚠️ PRIORIDAD DE LECTURA:** antes de tocar código, lee  
+> **PRIORIDAD DE LECTURA:** antes de tocar código, lee  
 > **[docs/PRIORIDAD_LECTURA_ESTADO_OPERATIVO_DX_PRO.md](docs/PRIORIDAD_LECTURA_ESTADO_OPERATIVO_DX_PRO.md)**  
-> (estado julio 2026 — caso Ivania, compuertas `credit`, pipeline G01–G14, motor P01–P07).
+> (estado operativo — pipeline G01–G14, motor de fenómeno P01–P07, coherencia fail-closed).
 
 Plataforma de diagnósticos organizacionales gobernados — **Sinergia Consulting Group S.A.S.**
 
-Esta rama concentra el flujo **Dx Pro** completo: wizard → pipeline G01–G14 → encuesta multi-rater → diagnóstico → aprobación HIL → entregables PDF/Markdown.
+Esta rama concentra el flujo **Dx Pro** completo: wizard → pipeline G01–G14 → encuesta multi-rater → diagnóstico → aprobación HIL → entregables (DX · Ejecutivo · Técnico).
 
 ## Repositorios
 
 | Remoto | URL | Uso |
 |--------|-----|-----|
-| **Mich2Dev** (principal) | https://github.com/Mich2Dev/ARHIAX-Dx-Pro | Rama de trabajo `dev` |
-| **Marcelo7225** | https://github.com/Marcelo7225/ARHIAX-Dx-Pro | Espejo / integración con Marcelo |
+| **Canónico** | https://github.com/Mich2Dev/ARHIAX-Dx-Pro | Desarrollo activo (`dev` / `main`) |
+| **Espejo** | https://github.com/Marcelo7225/ARHIAX-Dx-Pro | Copia sincronizada del mismo código |
 
 ```bash
 git clone https://github.com/Mich2Dev/ARHIAX-Dx-Pro.git
@@ -288,11 +288,15 @@ Ver `.env.example` en la raíz y `back-api/.env.example`. Las más relevantes:
 - Scripts E2E y descarga de entregables
 - Config de deploy Cloud Run monolítico con Cloud SQL
 
-### Sincronizar con Marcelo
+### Sincronizar remotes
+
+Mantener canónico y espejo al mismo commit en `dev` y `main`:
 
 ```bash
-git push marcelofork dev    # Mich2Dev
-git push marcelo dev        # Marcelo7225 (si tienes acceso)
+git push origin HEAD:dev
+git push origin HEAD:main
+git push marcelo HEAD:dev
+git push marcelo HEAD:main
 ```
 
 ---

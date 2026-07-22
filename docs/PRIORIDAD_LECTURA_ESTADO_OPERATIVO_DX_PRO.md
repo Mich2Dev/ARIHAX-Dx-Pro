@@ -7,8 +7,8 @@
 | **Rama activa** | `dev` |
 | **Commit de referencia** | `583c388` — `feat(pro): motor de fenómeno, coherencia fail-closed y resiliencia G12/G13` |
 | **Fecha de corte** | 10 de julio de 2026 |
-| **Repositorios** | [Mich2Dev/ARHIAX-Dx-Pro](https://github.com/Mich2Dev/ARHIAX-Dx-Pro) · [Marcelo7225/ARHIAX-Dx-Pro](https://github.com/Marcelo7225/ARHIAX-Dx-Pro) |
-| **Caso piloto en curso** | **CD GLOBAL (IVANIA RUA)** — construcción / climatización retail (Dollar City) |
+| **Repositorios** | Canónico: [Mich2Dev/ARHIAX-Dx-Pro](https://github.com/Mich2Dev/ARHIAX-Dx-Pro) · Espejo: [Marcelo7225/ARHIAX-Dx-Pro](https://github.com/Marcelo7225/ARHIAX-Dx-Pro) |
+| **Caso piloto de referencia** | **CD Global** — construcción / climatización retail |
 | **Producción** | https://arhiax-dx-pro-187668243215.southamerica-east1.run.app/ |
 
 ---
@@ -23,7 +23,7 @@
 
 Después **Dx se retira**; la implementación es otro equipo.
 
-Referencia metodológica interna: carpeta `caso_ivania_Ray_miller_jefe/` (método Ray Miller — Siete Puntas, formulario descubrimiento, TRs).
+Referencia metodológica interna: carpeta `caso_ivania_Ray_miller_jefe/` (método Governex / Siete Puntas, formulario de descubrimiento, TRs).
 
 ---
 
