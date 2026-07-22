@@ -5,7 +5,7 @@
 | Campo | Valor |
 |-------|-------|
 | **Rama activa** | `dev` (sincronizada con `main`) |
-| **Commit de referencia** | `431e610` — docs README profesional + trabajo previo en paquete Documentos / resiliencia G01–G03 |
+| **Commit de referencia** | `68b00f1` — prioridad de lectura alineada al estado real (Documentos 1·2·3 + fallbacks G01/G03/G06/G12/G13) |
 | **Fecha de corte** | 22 de julio de 2026 |
 | **Repositorios** | Canónico: [Mich2Dev/ARHIAX-Dx-Pro](https://github.com/Mich2Dev/ARHIAX-Dx-Pro) · Espejo: [Marcelo7225/ARHIAX-Dx-Pro](https://github.com/Marcelo7225/ARHIAX-Dx-Pro) |
 | **Caso piloto de referencia** | **CD Global** — construcción / climatización retail |
@@ -141,7 +141,7 @@ g12_hallazgos: coherencia con el caso: contenido ajeno al caso (credit)
 
 ---
 
-## 6. Qué hay en el código reciente (referencia `7d1949d` / `431e610`)
+## 6. Qué hay en el código reciente (referencia `68b00f1` / `7d1949d`)
 
 | Área | Archivos clave |
 |------|----------------|
