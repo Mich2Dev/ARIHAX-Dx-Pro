@@ -193,9 +193,7 @@ def _check_drift(anchors: dict[str, Any], text: str) -> list[str]:
                 for ap in rule["anchor_patterns"]
             )
             if not allowed:
-                issues.append(
-                    f"contenido ajeno al caso ({rule['id']}): el intake no menciona este tema"
-                )
+                issues.append(f"tema fuera del encargo ({rule['id']})")
                 break
     return issues
 
@@ -302,5 +300,5 @@ def validate_output_coherence(tool_name: str, output: Any, context: dict[str, An
         detail = "; ".join(dict.fromkeys(issues))
         raise PipelineStageFailureError(
             tool_name,
-            f"coherencia con el caso: {detail}",
+            f"tramo desalineado del caso: {detail}",
         )

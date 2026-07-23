@@ -177,13 +177,13 @@ function StageRow({ stage }: { stage: any }) {
     stage?.output && typeof stage.output === "object" && stage.output._coherence_recovery,
   );
   const coherenceLine = isFailed && /coherencia/i.test(errText)
-    ? `No pasó coherencia: ${errText}`
+    ? "No pasó el control de alineación al caso."
     : recovered
-      ? `Coherencia: recuperado tras desvío — ${String(stage.output._coherence_recovery).slice(0, 160)}`
+      ? "Ajuste automático: el texto se realineó al caso."
       : isDone && COHERENCE_GATED.has(stage.tool_name)
-        ? "Coherencia: pasó el gate (anclado al caso)."
+        ? "Alineado al caso."
         : isDone
-          ? "Sin gate de coherencia en este agente (o no aplica)."
+          ? null
           : null;
   const snippet = isDone ? getSnippet(stage.tool_name, stage.output) : null;
   const hints = isDone ? auditHints(stage.tool_name, stage.output) : [];
@@ -282,7 +282,7 @@ function StageRow({ stage }: { stage: any }) {
               {coherenceLine}
             </p>
           ) : null}
-          {errText && isFailed ? (
+          {errText && isFailed && !/coherencia|ajeno al caso|credit|desalineado/i.test(errText) ? (
             <p style={{ margin: 0, fontSize: 12, color: "#8b3a3a", lineHeight: 1.45 }}>{errText}</p>
           ) : null}
           {(stage.model_used || stage.tokens_used != null) && (

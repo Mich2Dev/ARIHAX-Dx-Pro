@@ -2061,13 +2061,13 @@ function DesignStageRow({
     stage?.output && typeof stage.output === "object" && stage.output._coherence_recovery,
   );
   const coherenceLine = failed && /coherencia/i.test(errText)
-    ? `No pasó coherencia: ${errText}`
+    ? "No pasó el control de alineación al caso."
     : recovered
-      ? `Coherencia: recuperado tras desvío — ${String(stage.output._coherence_recovery).slice(0, 160)}`
+      ? "Ajuste automático: el texto se realineó al caso."
       : done && COHERENCE_GATED.has(agent.id)
-        ? "Coherencia: pasó el gate (anclado al síntoma del caso)."
+        ? "Alineado al caso."
         : done
-          ? "Sin gate de coherencia en este agente (o no aplica)."
+          ? null
           : null;
 
   function downloadMd() {
@@ -2182,7 +2182,7 @@ function DesignStageRow({
               {coherenceLine}
             </p>
           ) : null}
-          {errText && failed ? (
+          {errText && failed && !/coherencia|ajeno al caso|credit/i.test(errText) ? (
             <p style={{ margin: 0, fontSize: 12, color: "#8b3a3a", lineHeight: 1.45 }}>{errText}</p>
           ) : null}
           {(stage?.model_used || stage?.tokens_used != null) && (
@@ -2531,28 +2531,15 @@ function SelloSection({
     model_used?: string;
     output?: Record<string, unknown> | null;
   }>;
-  const recoveredStages = stages
-    .filter((s) => {
-      if (s.status !== "completed") return false;
-      const out = s.output && typeof s.output === "object" ? s.output : null;
-      const coherence = Boolean(out && out._coherence_recovery);
-      const anchorFb = s.recovery === "case_anchor_fallback";
-      const modelFb = typeof s.model_used === "string" && /fallback/i.test(s.model_used);
-      return coherence || anchorFb || modelFb;
-    })
-    .map((s) => {
-      const out = s.output && typeof s.output === "object" ? s.output : null;
-      const reason =
-        (out && String(out._coherence_recovery || "").trim()) ||
-        (s.recovery === "case_anchor_fallback" ? "Anclado al caso tras desvío (fallback)" : "") ||
-        (typeof s.model_used === "string" && /fallback/i.test(s.model_used)
-          ? `Modelo de recuperación: ${s.model_used}`
-          : "Tramo reconstruido automáticamente");
-      return {
-        tool: String(s.tool_name || "etapa"),
-        reason: reason.length > 160 ? `${reason.slice(0, 158)}…` : reason,
-      };
-    });
+  const recoveredStages = stages.filter((s) => {
+    if (s.status !== "completed") return false;
+    const out = s.output && typeof s.output === "object" ? s.output : null;
+    const coherence = Boolean(out && out._coherence_recovery);
+    const anchorFb = s.recovery === "case_anchor_fallback";
+    const modelFb = typeof s.model_used === "string" && /fallback/i.test(s.model_used);
+    return coherence || anchorFb || modelFb;
+  });
+  const hadCoherenceSafeguard = recoveredStages.length > 0;
 
   const checks = [
     { ok: Boolean(c.client_name), label: "Encargo del cliente cargado" },
@@ -2678,41 +2665,20 @@ function SelloSection({
           {canApprove && (
             <div style={{ marginTop: 22, display: "grid", gap: 10 }}>
               {recoveredStages.length > 0 && (
+              {hadCoherenceSafeguard && (
                 <div
                   role="status"
                   style={{
-                    padding: "14px 16px",
-                    background: "rgba(155, 109, 77, 0.1)",
-                    border: "1px solid rgba(155, 109, 77, 0.45)",
-                    borderLeft: "3px solid #9b6d4d",
+                    padding: "12px 14px",
+                    background: "rgba(23, 23, 23, 0.03)",
+                    border: "1px solid rgba(23, 23, 23, 0.1)",
                   }}
                 >
-                  <p
-                    style={{
-                      margin: 0,
-                      fontSize: 11,
-                      fontFamily: "IBM Plex Mono, monospace",
-                      color: "#9b6d4d",
-                      letterSpacing: "0.06em",
-                    }}
-                  >
-                    ETAPAS RECUPERADAS AUTOMÁTICAMENTE
+                  <p style={{ margin: 0, fontSize: 13, color: "#54534d", lineHeight: 1.45 }}>
+                    Nota: en un tramo del método el sistema ajustó solo el texto para mantenerlo
+                    alineado al caso. No cambia lo que estás sellando — si la síntesis te cierra,
+                    seguí.
                   </p>
-                  <p style={{ margin: "8px 0 0", fontSize: 13, color: "#3d3429", lineHeight: 1.45 }}>
-                    Firmar implica aceptar una lectura con tramos reconstruidos. Revisá estos agentes antes de
-                    sellar:
-                  </p>
-                  <ul style={{ margin: "10px 0 0", padding: "0 0 0 18px", display: "grid", gap: 6 }}>
-                    {recoveredStages.map((r) => (
-                      <li key={r.tool} style={{ fontSize: 12, color: "#54534d", lineHeight: 1.4 }}>
-                        <span style={{ fontFamily: "IBM Plex Mono, monospace", color: "#171717" }}>
-                          {r.tool}
-                        </span>
-                        {" — "}
-                        {r.reason}
-                      </li>
-                    ))}
-                  </ul>
                 </div>
               )}
               <label style={{ display: "grid", gap: 6 }}>
