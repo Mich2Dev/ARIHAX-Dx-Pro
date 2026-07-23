@@ -8,7 +8,7 @@
  * Explorar: Mapa · Documentos
  */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import {
   Check,
@@ -32,7 +32,6 @@ import { ProPhenomenonPanel } from "@/components/features/pro/ProPhenomenonPanel
 import { CaseDecisionBrainLazy } from "@/components/features/pro/CaseDecisionBrainLazy";
 import { ProFusionPipeline } from "@/components/features/pro/ProFusionPipeline";
 import {
-  ProResultsPanel,
   ProGovernancePanel,
   ProExecutionMetrics,
 } from "@/components/features/pro/ProResultsPanel";
@@ -329,8 +328,8 @@ function flowGuide(c: any): { step: string; title: string; action: string; targe
   if (["approved", "published"].includes(st)) {
     return {
       step: "06",
-      title: "Ciclo DX sellado",
-      action: "Descargá el informe en Documentos o auditá la arquitectura en el Mapa (Método DX · Campo · Síntesis · Sello).",
+      title: "Ciclo sellado — paquete listo",
+      action: "Bajá 1·DX, 2·Ejecutivo, 3·Técnico y MEP en Documentos. El Mapa queda para auditar el recorrido.",
       target: "docs",
     };
   }
@@ -576,19 +575,125 @@ export function CaseWorkspace(props: Props) {
   return (
     <div style={{ fontFamily: "Manrope, sans-serif", paddingBottom: 48 }}>
       <style>{`
-        .cw-rail {
+        .cw-journey {
           position: sticky; top: 0; z-index: 20;
-          background: rgba(244,241,234,0.94);
+          margin: 14px -4px 0;
+          padding: 0 4px 12px;
+          background: linear-gradient(180deg, rgba(244,241,234,0.98) 70%, rgba(244,241,234,0.88));
           backdrop-filter: blur(10px);
           border-bottom: 1px solid rgba(23,23,23,0.1);
-          margin: 0 -4px; padding: 0 4px;
         }
-        .cw-sections {
-          display: flex; gap: 4px; overflow-x: auto;
-          padding: 10px 0 12px;
-          scrollbar-width: none;
+        .cw-guide {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px 16px;
+          padding: 12px 14px;
+          background: #fff;
+          border: 1px solid rgba(23,23,23,0.1);
+          border-left: 3px solid #56624b;
         }
-        .cw-sections::-webkit-scrollbar { display: none; }
+        .cw-guide-kicker {
+          margin: 0;
+          font-size: 10px;
+          font-family: "IBM Plex Mono", monospace;
+          letter-spacing: 0.1em;
+          color: #56624b;
+          text-transform: uppercase;
+        }
+        .cw-guide-title {
+          margin: 4px 0 0;
+          font-size: 16px;
+          font-weight: 600;
+          color: #171717;
+          line-height: 1.25;
+        }
+        .cw-guide-action {
+          margin: 4px 0 0;
+          font-size: 13px;
+          color: #54534d;
+          line-height: 1.4;
+          max-width: 54ch;
+        }
+        .cw-steps {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+          margin-top: 10px;
+        }
+        .cw-step {
+          appearance: none;
+          -webkit-appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          padding: 7px 11px;
+          border: 1px solid rgba(23,23,23,0.12);
+          border-radius: 0;
+          background: rgba(255,255,255,0.75);
+          color: #171717;
+          font-family: "IBM Plex Mono", monospace;
+          font-size: 12px;
+          font-weight: 500;
+          letter-spacing: 0.01em;
+          cursor: pointer;
+          box-shadow: none;
+          transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .cw-step:hover:not(:disabled) {
+          border-color: rgba(23,23,23,0.28);
+          background: #fff;
+        }
+        .cw-step.is-done {
+          background: rgba(86,98,75,0.08);
+          border-color: rgba(86,98,75,0.28);
+          color: #3f4a3a;
+        }
+        .cw-step.is-active {
+          background: #171717;
+          border-color: #171717;
+          color: #f4f1ea;
+        }
+        .cw-step.is-focus:not(.is-active) {
+          border-color: #56624b;
+          box-shadow: inset 0 0 0 1px rgba(86,98,75,0.35);
+        }
+        .cw-step.is-gap {
+          border-color: rgba(155,109,77,0.5);
+          color: #9b6d4d;
+        }
+        .cw-step.is-locked {
+          opacity: 0.4;
+          cursor: not-allowed;
+        }
+        .cw-step-mark {
+          width: 16px;
+          height: 16px;
+          display: grid;
+          place-items: center;
+          font-size: 9px;
+          border: 1px solid currentColor;
+          opacity: 0.85;
+          flex-shrink: 0;
+        }
+        .cw-step.is-done .cw-step-mark,
+        .cw-step.is-active .cw-step-mark {
+          background: currentColor;
+          color: inherit;
+          border-color: transparent;
+        }
+        .cw-step.is-done .cw-step-mark { color: #56624b; background: #56624b; }
+        .cw-step.is-done .cw-step-mark svg { color: #f4f1ea; }
+        .cw-step.is-active .cw-step-mark { background: rgba(244,241,234,0.2); color: #f4f1ea; border-color: rgba(244,241,234,0.35); }
+        .cw-step-sep {
+          width: 1px;
+          height: 18px;
+          background: rgba(23,23,23,0.14);
+          margin: 0 2px;
+          flex-shrink: 0;
+        }
         .cw-stage {
           margin-top: 28px;
           display: grid;
@@ -605,7 +710,7 @@ export function CaseWorkspace(props: Props) {
         }
         .cw-brain-dock {
           position: sticky;
-          top: 64px;
+          top: 88px;
           min-width: 0;
           animation: cwBrainIn 0.55s ease;
         }
@@ -639,6 +744,12 @@ export function CaseWorkspace(props: Props) {
           .cw-campo-stats { grid-template-columns: 1fr 1fr 1fr !important; }
           .cw-sello-grid { grid-template-columns: 1fr !important; }
           .cw-evidence-row { grid-template-columns: 1fr 1fr !important; }
+          .cw-step-sep { display: none; }
+        }
+        @media (max-width: 520px) {
+          .cw-campo-stats { grid-template-columns: 1fr 1fr !important; }
+          .cw-guide { padding: 11px 12px; }
+          .cw-guide-title { font-size: 15px; }
         }
       `}</style>
 
@@ -709,33 +820,6 @@ export function CaseWorkspace(props: Props) {
             <span style={{ fontSize: 12, color: "#706f69" }}>{c.domain}</span>
             <span style={{ fontSize: 12, color: "#9ca3af" }}>{formatDate(c.created_at)}</span>
           </div>
-          {c.next_step && section === guide.target && (
-            <p
-              style={{
-                margin: "14px 0 0",
-                fontSize: 13,
-                color: "#3f4a3a",
-                lineHeight: 1.5,
-                maxWidth: 640,
-                borderLeft: "2px solid #56624b",
-                paddingLeft: 12,
-              }}
-            >
-              <span
-                style={{
-                  display: "block",
-                  fontSize: 10,
-                  fontFamily: "IBM Plex Mono, monospace",
-                  color: "#56624b",
-                  letterSpacing: "0.08em",
-                  marginBottom: 4,
-                }}
-              >
-                AHORA
-              </span>
-              {c.next_step}
-            </p>
-          )}
         </div>
 
         <div className="cw-head-actions" style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
@@ -755,43 +839,6 @@ export function CaseWorkspace(props: Props) {
             onGo={goSection}
           />
         </div>
-      </div>
-
-      <div
-        style={{
-          marginTop: 14,
-          padding: "14px 16px",
-          background: section === guide.target ? "rgba(86,98,75,0.08)" : "#fff",
-          border: "1px solid rgba(23,23,23,0.12)",
-          borderLeft: `3px solid ${section === guide.target ? "#56624b" : "#171717"}`,
-        }}
-      >
-        <p
-          style={{
-            margin: 0,
-            fontSize: 10,
-            fontFamily: "IBM Plex Mono, monospace",
-            letterSpacing: "0.08em",
-            color: "#56624b",
-          }}
-        >
-          {section === guide.target ? "ESTÁS AQUÍ" : "SIGUIENTE ACCIÓN"} · PASO {guide.step}
-        </p>
-        <p style={{ margin: "6px 0 0", fontSize: 15, color: "#171717", lineHeight: 1.4, fontWeight: 500 }}>
-          {guide.title}
-        </p>
-        <p style={{ margin: "6px 0 0", fontSize: 13, color: "#54534d", lineHeight: 1.45 }}>
-          {guide.action}
-        </p>
-        {section !== guide.target && (
-          <button
-            type="button"
-            onClick={() => goSection(guide.target)}
-            style={{ ...ctaPrimary, marginTop: 12, minHeight: 36, padding: "0 14px" }}
-          >
-            Continuar en {[...WORK_VIEWS, ...EXPLORE_VIEWS].find((v) => v.id === guide.target)?.label ?? "el paso"} →
-          </button>
-        )}
       </div>
 
       {["error", "design_failed", "synthesis_failed"].includes(c.case_status) && c.pipeline_error && (
@@ -822,122 +869,55 @@ export function CaseWorkspace(props: Props) {
         </div>
       )}
 
-      {/* ── Rail Dx: Encargo → núcleo (Fenómeno·Resolución) → soporte → explorar ── */}
-      <div className="cw-rail">
-        <div
-          className="cw-rail-inner"
-          style={{
-            display: "flex",
-            gap: 14,
-            alignItems: "stretch",
-            padding: "12px 0 14px",
-            overflowX: "auto",
-          }}
-        >
-          <nav aria-label="Trabajo del caso" style={{ display: "flex", gap: 6, flex: "0 0 auto", alignItems: "center" }}>
-            {WORK_VIEWS.filter((s) => s.id === "encargo").map((s) => (
-              <ViewTab
-                key={s.id}
-                s={s}
-                active={section === s.id}
-                done={sectionDone(s.id, c)}
-                locked={!sectionUnlocked(s.id, c)}
-                isFocus={guide.target === s.id}
-                onClick={() => goSection(s.id)}
-              />
-            ))}
-
-            <div
-              style={{
-                display: "flex",
-                gap: 4,
-                padding: 4,
-                border: "1px solid rgba(23,23,23,0.22)",
-                background: "rgba(244,241,234,0.65)",
-              }}
+      {/* ── Guía + recorrido (una sola pieza, sin scroll horizontal) ── */}
+      <div className="cw-journey">
+        <div className="cw-guide">
+          <div style={{ flex: "1 1 240px", minWidth: 0 }}>
+            <p className="cw-guide-kicker">
+              {section === guide.target ? "Estás aquí" : "Siguiente"} · Paso {guide.step}
+            </p>
+            <p className="cw-guide-title">{guide.title}</p>
+            <p className="cw-guide-action">{guide.action}</p>
+          </div>
+          {section !== guide.target ? (
+            <button
+              type="button"
+              onClick={() => goSection(guide.target)}
+              style={{ ...ctaPrimary, marginTop: 0, minHeight: 36, padding: "0 14px", flex: "0 0 auto" }}
             >
-              <span
-                style={{
-                  alignSelf: "center",
-                  writingMode: "vertical-rl",
-                  transform: "rotate(180deg)",
-                  fontSize: 8,
-                  fontFamily: "IBM Plex Mono, monospace",
-                  color: "#243c4f",
-                  letterSpacing: "0.14em",
-                  padding: "4px 2px",
-                }}
-              >
-                NÚCLEO DX
-              </span>
-              {WORK_VIEWS.filter((s) => s.role === "core").map((s) => (
-                <ViewTab
-                  key={s.id}
-                  s={s}
-                  variant="core"
-                  active={section === s.id}
-                  done={sectionDone(s.id, c)}
-                  locked={!sectionUnlocked(s.id, c)}
-                  gap={sectionGap(s.id, c)}
-                  isFocus={guide.target === s.id}
-                  onClick={() => goSection(s.id)}
-                />
-              ))}
-            </div>
-
-            <div style={{ display: "flex", gap: 3, alignItems: "center" }}>
-              <span
-                style={{
-                  fontSize: 8,
-                  fontFamily: "IBM Plex Mono, monospace",
-                  color: "#9ca3af",
-                  letterSpacing: "0.1em",
-                  marginRight: 2,
-                }}
-              >
-                SOPORTE
-              </span>
-              {WORK_VIEWS.filter((s) => s.role === "support").map((s) => (
-                <ViewTab
-                  key={s.id}
-                  s={s}
-                  variant="support"
-                  active={section === s.id}
-                  done={sectionDone(s.id, c)}
-                  locked={!sectionUnlocked(s.id, c)}
-                  isFocus={guide.target === s.id}
-                  onClick={() => goSection(s.id)}
-                />
-              ))}
-            </div>
-          </nav>
-          <div style={{ width: 1, alignSelf: "stretch", background: "rgba(23,23,23,0.12)", flex: "0 0 1px" }} />
-          <nav aria-label="Explorar el sistema" style={{ display: "flex", gap: 4, flex: "0 0 auto", alignItems: "center" }}>
-            <span
-              style={{
-                fontSize: 8,
-                fontFamily: "IBM Plex Mono, monospace",
-                color: "#706f69",
-                letterSpacing: "0.1em",
-                marginRight: 4,
-              }}
-            >
-              EXPLORAR
-            </span>
-            {EXPLORE_VIEWS.map((s) => (
-              <ViewTab
-                key={s.id}
-                s={s}
-                variant="explore"
-                active={section === s.id}
-                done={sectionDone(s.id, c)}
-                locked={!sectionUnlocked(s.id, c)}
-                isFocus={guide.target === s.id}
-                onClick={() => goSection(s.id)}
-              />
-            ))}
-          </nav>
+              Ir a {[...WORK_VIEWS, ...EXPLORE_VIEWS].find((v) => v.id === guide.target)?.label ?? "continuar"} →
+            </button>
+          ) : null}
         </div>
+
+        <nav className="cw-steps" aria-label="Recorrido del caso">
+          {WORK_VIEWS.map((s, i) => (
+            <Fragment key={s.id}>
+              {i === 1 || i === 3 ? <span className="cw-step-sep" aria-hidden /> : null}
+              <StepChip
+                s={s}
+                active={section === s.id}
+                done={sectionDone(s.id, c)}
+                locked={!sectionUnlocked(s.id, c)}
+                gap={sectionGap(s.id, c)}
+                isFocus={guide.target === s.id}
+                onClick={() => goSection(s.id)}
+              />
+            </Fragment>
+          ))}
+          <span className="cw-step-sep" aria-hidden />
+          {EXPLORE_VIEWS.map((s) => (
+            <StepChip
+              key={s.id}
+              s={s}
+              active={section === s.id}
+              done={sectionDone(s.id, c)}
+              locked={!sectionUnlocked(s.id, c)}
+              isFocus={guide.target === s.id}
+              onClick={() => goSection(s.id)}
+            />
+          ))}
+        </nav>
       </div>
 
       {/* ── Contenido + mapa persistente ── */}
@@ -1164,7 +1144,7 @@ export function CaseWorkspace(props: Props) {
                           ? "Mínimo de Campo alcanzado. La síntesis arranca sola; esta vista se actualiza cuando pase a running."
                           : needCampo
                             ? "Todavía faltan respuestas en Campo. Completá el mínimo antes de síntesis."
-                            : "Tesis, scores y consolidación de hallazgos."
+                            : "Consolidación de hallazgos. El informe completo se descarga en Documentos (#2 Ejecutivo)."
                       }
                     />
                     {needCampo && (
@@ -1215,8 +1195,57 @@ export function CaseWorkspace(props: Props) {
                 <ProFusionPipeline caseData={c} isFetching={isFetching} />
               )}
               {isDone && (c.fusion_result || c.report_result) && (
-                <div style={{ marginTop: 16 }}>
-                  <ProResultsPanel caseData={c} caseId={caseId} onRefresh={onRefresh} showDownloads={false} />
+                <div
+                  style={{
+                    marginTop: 16,
+                    padding: "20px 22px",
+                    background: "#fff",
+                    border: "1px solid rgba(23,23,23,0.12)",
+                    borderLeft: "3px solid #56624b",
+                  }}
+                >
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: 10,
+                      fontFamily: "IBM Plex Mono, monospace",
+                      letterSpacing: "0.08em",
+                      color: "#56624b",
+                    }}
+                  >
+                    SÍNTESIS LISTA
+                  </p>
+                  <p style={{ margin: "8px 0 0", fontSize: 16, fontWeight: 500, color: "#171717", lineHeight: 1.3 }}>
+                    Hallazgos consolidados
+                  </p>
+                  <p style={{ margin: "8px 0 0", fontSize: 13, color: "#54534d", lineHeight: 1.5, maxWidth: 560 }}>
+                    {String(c.fusion_result?.executive_thesis || "").trim()
+                      || "La síntesis cerró. El informe completo (#2 Ejecutivo) se descarga en Documentos tras el sello."}
+                  </p>
+                  {String(c.fusion_result?.recommended_next_step || "").trim() ? (
+                    <p style={{ margin: "12px 0 0", fontSize: 13, color: "#3f4a3a", lineHeight: 1.45 }}>
+                      <span style={{ fontFamily: "IBM Plex Mono, monospace", fontSize: 10, letterSpacing: "0.06em", color: "#56624b" }}>
+                        PRÓXIMO PASO ·{" "}
+                      </span>
+                      {String(c.fusion_result.recommended_next_step).trim()}
+                    </p>
+                  ) : null}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+                    {canApprove ? (
+                      <button type="button" onClick={() => goSection("sello")} style={ctaPrimary}>
+                        <ShieldCheck size={14} /> Ir a Sello →
+                      </button>
+                    ) : null}
+                    {["approved", "published"].includes(c.case_status) ? (
+                      <button type="button" onClick={() => goSection("docs")} style={ctaPrimary}>
+                        Ir a Documentos →
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => goSection("docs")} style={ctaGhost}>
+                        Ver paquete en Documentos
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
               {c.survey?.token && isDone && (
@@ -1224,7 +1253,7 @@ export function CaseWorkspace(props: Props) {
                   <SurveyAuditPanel surveyToken={c.survey.token} isPro={true} />
                 </div>
               )}
-              {canApprove && (
+              {canApprove && !(isDone && (c.fusion_result || c.report_result)) && (
                 <div style={{ marginTop: 24 }}>
                   <button type="button" onClick={() => goSection("sello")} style={ctaPrimary}>
                     <ShieldCheck size={14} /> Siguiente: Sello →
@@ -1300,14 +1329,13 @@ function SectionIntro({ kicker, title, body }: { kicker: string; title: string; 
   );
 }
 
-function ViewTab({
+function StepChip({
   s,
   active,
   done,
   locked,
   gap,
   isFocus,
-  variant = "default",
   onClick,
 }: {
   s: SectionDef;
@@ -1316,104 +1344,41 @@ function ViewTab({
   locked?: boolean;
   gap?: boolean;
   isFocus?: boolean;
-  variant?: "default" | "core" | "support" | "explore";
   onClick: () => void;
 }) {
-  const hint = locked
-    ? "Cerrado"
+  const title = locked
+    ? "Se habilita más adelante en el flujo"
     : gap
-      ? "Hueco"
+      ? "Sellado sin este núcleo DX en el registro"
       : isFocus
-      ? "Ahora"
-      : active && done
-        ? "Revisar"
+        ? "Paso sugerido ahora"
         : done
-          ? "Hecho"
-          : active
-            ? "Aquí"
-            : s.hint;
+          ? "Completado"
+          : s.hint;
 
-  const isCore = variant === "core";
-  const isSupport = variant === "support";
+  const cls = [
+    "cw-step",
+    active ? "is-active" : "",
+    done && !active ? "is-done" : "",
+    locked ? "is-locked" : "",
+    gap ? "is-gap" : "",
+    isFocus && !active ? "is-focus" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <button
       type="button"
+      className={cls}
       onClick={onClick}
-      title={
-        locked
-          ? "Se habilita más adelante en el flujo"
-          : gap
-            ? "Sellado sin este núcleo DX en el registro"
-            : undefined
-      }
-      style={{
-        flex: "0 0 auto",
-        display: "flex",
-        alignItems: "center",
-        gap: isSupport ? 8 : 10,
-        padding: isCore ? "12px 16px" : isSupport ? "8px 11px" : "10px 14px",
-        border: active
-          ? isCore
-            ? "1px solid #243c4f"
-            : "1px solid #171717"
-          : gap
-            ? "1px solid rgba(155,109,77,0.55)"
-            : isCore
-            ? "1px solid rgba(36,60,79,0.35)"
-            : "1px solid rgba(23,23,23,0.1)",
-        background: active
-          ? isCore
-            ? "#243c4f"
-            : "#171717"
-          : done
-            ? "rgba(86,98,75,0.08)"
-            : gap
-              ? "rgba(155,109,77,0.1)"
-            : isCore
-              ? "#fff"
-              : isSupport
-                ? "rgba(255,255,255,0.7)"
-                : "#fff",
-        color: active ? "#f4f1ea" : locked ? "#9ca3af" : gap ? "#9b6d4d" : "#171717",
-        cursor: locked ? "not-allowed" : "pointer",
-        textAlign: "left",
-        minWidth: isCore ? 128 : isSupport ? 96 : 110,
-        opacity: locked && !active ? 0.45 : 1,
-      }}
+      title={title}
+      aria-current={active ? "page" : undefined}
     >
-      <span
-        style={{
-          width: isSupport ? 18 : 22,
-          height: isSupport ? 18 : 22,
-          display: "grid",
-          placeItems: "center",
-          fontSize: 10,
-          fontFamily: "IBM Plex Mono, monospace",
-          border: active ? "1px solid rgba(244,241,234,0.35)" : "1px solid rgba(23,23,23,0.2)",
-          background: done && !active ? "#56624b" : "transparent",
-          color: done && !active ? "#f4f1ea" : "inherit",
-          flexShrink: 0,
-        }}
-      >
-        {done && !active ? <Check size={11} /> : s.n}
+      <span className="cw-step-mark">
+        {done && !active ? <Check size={10} strokeWidth={2.5} /> : s.n}
       </span>
-      <span>
-        <span
-          style={{
-            display: "block",
-            fontSize: isCore ? 13 : isSupport ? 11 : 12,
-            fontWeight: isCore ? 700 : 600,
-            fontFamily: "IBM Plex Mono, monospace",
-            letterSpacing: isCore ? "0.02em" : undefined,
-          }}
-        >
-          {s.label}
-        </span>
-        <span style={{ display: "block", fontSize: 10, opacity: active ? 0.75 : gap ? 0.9 : 0.5, marginTop: 2 }}>
-          {hint}
-        </span>
-      </span>
+      {s.label}
     </button>
   );
 }
@@ -1754,20 +1719,6 @@ function DocsHub({
           </div>
         ))}
       </div>
-
-      {sealed ? (
-        <div>
-          <p style={{ margin: "0 0 6px", fontSize: 11, fontFamily: "IBM Plex Mono, monospace", color: "#706f69" }}>
-            FORMATOS DEL #2 EJECUTIVO (mismo informe · elegí el contenedor)
-          </p>
-          <p style={{ margin: "0 0 12px", fontSize: 12, color: "#54534d", lineHeight: 1.45 }}>
-            PDF = enviar · DOCX = editar · MD = texto interno. No son el DX ni el Técnico.
-          </p>
-          <ProResultsPanel caseData={c} caseId={caseId} onRefresh={onRefresh} showDownloads />
-        </div>
-      ) : (
-        <EmptyHint text="Tras el sello aparecen los formatos del Ejecutivo (#2) aquí abajo. DX (#1) y Técnico (#3) están en las tarjetas de arriba." />
-      )}
     </div>
   );
 }

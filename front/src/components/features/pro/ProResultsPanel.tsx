@@ -339,18 +339,18 @@ export function ProResultsPanel({
                 : gateMsg
                   ? "Ejecutivo (#2) no disponible"
                   : deliverableReady
-                    ? "Ejecutivo (#2) — formatos"
+                    ? "2 · Ejecutivo — descargar"
                     : "Preparando ejecutivo…"}
           </p>
           <p style={{ margin: "6px 0 0", fontSize: "12px", color: "rgba(244,241,234,0.55)", lineHeight: 1.45 }}>
             {!canDownload
-              ? "El sello habilita el informe para sponsor. DX y Técnico están en las tarjetas de arriba."
+              ? "El sello habilita esta descarga. DX y Técnico están en las tarjetas de arriba."
               : gateMsg
                 ? gateMsg
                 : deliverableReady
-                  ? "Mismo informe para junta: PDF (enviar) · DOCX (editar) · MD (texto). No es el DX ni el Técnico."
+                  ? "PDF para enviar · DOCX para editar · MD interno"
                   : gateChecking
-                    ? "Verificamos que el contenido coincida con el caso antes de ofrecer descarga."
+                    ? "Comprobando coherencia antes de habilitar descarga."
                     : "—"}
           </p>
         </div>

@@ -1591,9 +1591,10 @@ export function buildNeuralCaseGraph(caseData: any): NeuralCaseGraph {
   };
 }
 
-/** Familias para filtrar el mapa (método fenomenológico vs informe / pipeline). */
+/** Familias para filtrar el mapa — labels alineados al recorrido del workspace. */
 export type GraphFilterId =
   | "all"
+  | "encargo"
   | "metodo"
   | "triz"
   | "field"
@@ -1610,14 +1611,20 @@ export const GRAPH_FILTERS: {
 }[] = [
   { id: "all", label: "Todo", hint: "Ciclo completo" },
   {
+    id: "encargo",
+    label: "Encargo",
+    hint: "Material e hipótesis del caso",
+    kinds: ["material", "hypothesis"],
+  },
+  {
     id: "metodo",
-    label: "Método DX",
-    hint: "G01–G09 · Φ opcional",
-    kinds: ["epoche", "lens", "phenomenon", "triz", "motor", "kill"],
+    label: "Fenómeno",
+    hint: "Nombrar · G01–G09 · lentes",
+    kinds: ["epoche", "lens", "phenomenon", "kill"],
   },
   {
     id: "triz",
-    label: "TRIZ",
+    label: "Resolución",
     hint: "Contradicciones + motor",
     kinds: ["triz", "motor"],
     ids: ["lens:resolver"],
@@ -1636,25 +1643,26 @@ export const GRAPH_FILTERS: {
   },
   {
     id: "report",
-    label: "Informe / PDF",
-    hint: "Docs + tesis que salen al cliente",
+    label: "Documentos",
+    hint: "Paquete que sale al cliente",
     kinds: ["document", "finding"],
   },
   {
     id: "seal",
     label: "Sello",
-    hint: "HIL humano · bitácora",
+    hint: "Firma humana · bitácora",
     kinds: ["seal", "evidence"],
   },
 ];
 
 export function nodeMatchesFilter(n: NetNode, filter: GraphFilterId): boolean {
   if (filter === "all") return true;
-  // Método DX: lentes/Φ + agentes G01–G09 (design:*)
+  // Fenómeno: lentes/Φ + agentes G01–G09 — sin TRIZ/motor (eso es Resolución)
   if (filter === "metodo") {
+    if (n.kind === "triz" || n.kind === "motor" || n.id === "lens:resolver") return false;
     if (n.id.startsWith("design:")) return true;
-    if (n.layerName === "Método DX") return true;
-    return ["epoche", "lens", "phenomenon", "triz", "motor", "kill"].includes(n.kind);
+    if (n.layerName === "Método DX" && !["triz", "motor"].includes(n.kind)) return true;
+    return ["epoche", "lens", "phenomenon", "kill"].includes(n.kind);
   }
   // Síntesis: solo G10–G14 / findings (no design:*)
   if (filter === "pipeline") {
@@ -1668,19 +1676,19 @@ export function nodeMatchesFilter(n: NetNode, filter: GraphFilterId): boolean {
   return false;
 }
 
+/** Color de familia — gama oliva/piedra/carbón (misma familia visual que el workspace). */
 export function kindHue(kind: NodeKind): string {
   switch (kind) {
     case "triz":
-      return "#c47a28";
     case "motor":
-      return "#d4a017";
+      return "#6b5a3e";
     case "epoche":
     case "lens":
     case "phenomenon":
     case "kill":
-      return "#3f6b4e";
+      return "#3f4a3a";
     case "field":
-      return "#9b6d4d";
+      return "#7a6a52";
     case "stage":
     case "finding":
     case "gate":
@@ -1688,14 +1696,14 @@ export function kindHue(kind: NodeKind): string {
     case "document":
       return "#56624b";
     case "seal":
-      return "#6b4f3a";
+      return "#5c4a3a";
     case "evidence":
-      return "#8a7a5c";
+      return "#7a7468";
     case "material":
     case "hypothesis":
-      return "#8b7355";
+      return "#6e6558";
     default:
-      return "#9aa3ad";
+      return "#8a8680";
   }
 }
 
@@ -1704,20 +1712,21 @@ export function familyLabel(kind: NodeKind): string {
     case "epoche":
     case "lens":
     case "phenomenon":
+    case "kill":
+      return "Fenómeno";
     case "triz":
     case "motor":
-    case "kill":
-      return "Método";
+      return "Resolución";
     case "field":
       return "Campo";
     case "stage":
     case "finding":
     case "gate":
-      return "Síntesis / motor";
+      return "Síntesis";
     case "document":
-      return "Informe / PDF";
+      return "Documentos";
     case "seal":
-      return "Sello HIL";
+      return "Sello";
     case "evidence":
       return "Bitácora";
     case "material":

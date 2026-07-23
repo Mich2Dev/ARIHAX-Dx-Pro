@@ -9,7 +9,13 @@ from typing import Any
 
 from api.pipeline.hypothesis_pack import build_hypothesis_pack, g05_from_paquete
 from api.pipeline.llm_guard import PipelineStageFailureError
-from api.pipeline.pro_coherence import build_case_anchors, derive_subprocess, validate_output_coherence
+from api.pipeline.pro_coherence import (
+    COHERENCE_TOOLS,
+    build_case_anchors,
+    derive_subprocess,
+    validate_output_coherence,
+)
+from api.pipeline.pro_design_recovery import DESIGN_RECOVERABLE_GENERIC, build_design_fallback
 from api.pipeline.pro_survey_mode import (
     roles_for_mode,
     resolve_survey_mode,
@@ -22,6 +28,7 @@ from api.pipeline.pro_g13_fallback import (
 )
 from api.pipeline.pro_g06_fallback import build_g06_fallback_from_case
 from api.pipeline.pro_g03_fallback import build_g03_fallback_from_case
+from api.pipeline.pro_g04_fallback import build_g04_fallback_from_case
 from api.pipeline.pro_g01_fallback import build_g01_fallback_from_case
 from api.pipeline.pro_g12_fallback import build_g12_fallback_from_case
 from api.pipeline.pro_survey_roles import available_role_labels
@@ -382,6 +389,101 @@ async def _run_g03_cienciometro(
     context.pop("coherence_retry_note", None)
 
 
+async def _run_g04_cartografo(
+    executor: Any,
+    context: dict,
+    stages: list[dict],
+    idx: int,
+    timeout: float,
+    tool_results: dict[str, dict],
+) -> None:
+    """G04: Gemini con reintento anclado; si sigue genérico, fallback al síntoma (no tumba diseño)."""
+    tool_name = "g04_cartografo"
+    stages[idx]["status"] = "running"
+    res: dict[str, Any] | None = None
+    output: dict[str, Any] | None = None
+    used_fallback = False
+    last_reason = ""
+    first_fail_reason = ""
+
+    subprocess = str(context.get("subprocess") or context.get("objective") or "síntoma")
+    for attempt in range(2):
+        if attempt > 0 and last_reason:
+            context["coherence_retry_note"] = (
+                f"REINTENTO {attempt + 1}: rechazado por {last_reason}. "
+                f"OBLIGATORIO: repetí en industry_cases.problem/solution y "
+                f"sector_standard_process.description palabras de «{subprocess}» "
+                "y del síntoma del cliente. Prohibida cartografía genérica sin esos términos. "
+                "Prohibido vacaciones/onboarding/crédito/RRHH."
+            )
+        try:
+            res = await asyncio.wait_for(
+                executor.run_tool(tool_name, context, {}),
+                timeout=timeout,
+            )
+            candidate = res.get("output", {})
+            if isinstance(candidate, dict) and not candidate.get("error"):
+                validate_output_coherence(tool_name, candidate, context)
+                output = candidate
+                break
+            last_reason = str((candidate or {}).get("error") or "output inválido")
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+        except PipelineStageFailureError as exc:
+            last_reason = exc.reason
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+            log.warning("G04 intento %s rechazado (%s)", attempt + 1, last_reason[:160])
+        except asyncio.TimeoutError:
+            last_reason = f"timeout {timeout}s"
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+            log.warning("G04 intento %s timeout", attempt + 1)
+        except Exception as exc:
+            last_reason = str(exc)
+            if not first_fail_reason:
+                first_fail_reason = last_reason
+            log.warning("G04 intento %s error (%s)", attempt + 1, last_reason[:160])
+
+    if output is None:
+        output = build_g04_fallback_from_case(
+            context,
+            reason=first_fail_reason or last_reason or "llm_desvio",
+        )
+        validate_output_coherence(tool_name, output, context)
+        used_fallback = True
+        res = {
+            "tool": tool_name,
+            "model_used": "deterministic-g04-fallback",
+            "tokens_used": 0,
+            "latency_ms": 0,
+            "output": output,
+        }
+        log.info(
+            "G04 recuperado con cartografía anclada al caso (sin tumbar pipeline): %s",
+            (first_fail_reason or last_reason or "")[:160],
+        )
+
+    context[tool_name] = output
+    tool_results[tool_name] = res or {"tool": tool_name, "output": output}
+    stages[idx].update({
+        "status": "completed",
+        "model_used": (res or {}).get("model_used"),
+        "tokens_used": (res or {}).get("tokens_used"),
+        "latency_ms": (res or {}).get("latency_ms"),
+        "output": output,
+        **(
+            {
+                "recovery": "case_anchor_fallback",
+                "first_failure": (first_fail_reason or last_reason or "")[:240],
+            }
+            if used_fallback
+            else {}
+        ),
+    })
+    context.pop("coherence_retry_note", None)
+
+
 async def _run_g06_bpmn_architect(
     executor: Any,
     context: dict,
@@ -667,6 +769,21 @@ async def run_tool_chain(
             await save(stages[idx])
             continue
 
+        if tool_name == "g04_cartografo":
+            try:
+                await _run_g04_cartografo(
+                    executor, context, stages, idx, timeout, tool_results
+                )
+            except Exception as exc:
+                exc_msg = str(exc)
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            await save(stages[idx])
+            continue
+
         if tool_name == "g06_bpmn_architect":
             try:
                 await _run_g06_bpmn_architect(
@@ -718,7 +835,7 @@ async def run_tool_chain(
             await save(stages[idx])
             continue
 
-        max_attempts = 2 if tool_name == "g12_hallazgos" else 1
+        max_attempts = 2 if tool_name in COHERENCE_TOOLS or tool_name in DESIGN_RECOVERABLE_GENERIC else 1
         last_coherence_exc: PipelineStageFailureError | None = None
 
         try:
@@ -726,8 +843,9 @@ async def run_tool_chain(
                 if attempt > 0 and last_coherence_exc:
                     context["coherence_retry_note"] = (
                         f"REINTENTO {attempt + 1}: el intento anterior fue rechazado por "
-                        f"{last_coherence_exc.reason}. No mencione crédito, vacaciones, "
-                        "onboarding ni RRHH salvo que estén en el intake."
+                        f"{last_coherence_exc.reason}. Repetí términos del síntoma/subproceso "
+                        "del cliente. No mencione crédito, vacaciones, onboarding ni RRHH "
+                        "salvo que estén en el intake."
                     )
                 try:
                     res = await asyncio.wait_for(
@@ -755,24 +873,114 @@ async def run_tool_chain(
                         raise
         except asyncio.TimeoutError:
             exc_msg = f"Tiempo de espera agotado en {tool_name} ({timeout}s)"
-            context[tool_name] = {"error": exc_msg}
-            tool_results[tool_name] = {"error": exc_msg}
-            stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
-            await save(stages[idx])
-            raise PipelineStageFailureError(tool_name, exc_msg)
+            recovered = build_design_fallback(tool_name, context, reason=exc_msg)
+            if recovered is not None:
+                try:
+                    validate_output_coherence(tool_name, recovered, context)
+                except PipelineStageFailureError:
+                    recovered = None
+            if recovered is not None:
+                log.warning("%s timeout — usando fallback anclado", tool_name)
+                context[tool_name] = recovered
+                tool_results[tool_name] = {
+                    "tool": tool_name,
+                    "model_used": f"deterministic-{tool_name}-fallback",
+                    "tokens_used": 0,
+                    "latency_ms": 0,
+                    "output": recovered,
+                }
+                stages[idx].update({
+                    "status": "completed",
+                    "model_used": f"deterministic-{tool_name}-fallback",
+                    "tokens_used": 0,
+                    "latency_ms": 0,
+                    "output": recovered,
+                    "recovery": "case_anchor_fallback",
+                    "first_failure": exc_msg[:240],
+                })
+                context.pop("coherence_retry_note", None)
+                await save(stages[idx])
+            else:
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg)
         except PipelineStageFailureError as exc:
-            context[tool_name] = {"error": exc.reason}
-            tool_results[tool_name] = {"error": exc.reason}
-            stages[idx].update({"status": "failed", "output": {"error": exc.reason}})
-            await save(stages[idx])
-            raise
+            recovered = build_design_fallback(tool_name, context, reason=exc.reason)
+            if recovered is not None:
+                try:
+                    validate_output_coherence(tool_name, recovered, context)
+                except PipelineStageFailureError:
+                    recovered = None
+            if recovered is not None:
+                log.warning(
+                    "%s rechazado (%s) — usando fallback anclado",
+                    tool_name,
+                    exc.reason[:160],
+                )
+                context[tool_name] = recovered
+                tool_results[tool_name] = {
+                    "tool": tool_name,
+                    "model_used": f"deterministic-{tool_name}-fallback",
+                    "tokens_used": 0,
+                    "latency_ms": 0,
+                    "output": recovered,
+                }
+                stages[idx].update({
+                    "status": "completed",
+                    "model_used": f"deterministic-{tool_name}-fallback",
+                    "tokens_used": 0,
+                    "latency_ms": 0,
+                    "output": recovered,
+                    "recovery": "case_anchor_fallback",
+                    "first_failure": exc.reason[:240],
+                })
+                context.pop("coherence_retry_note", None)
+                await save(stages[idx])
+            else:
+                context[tool_name] = {"error": exc.reason}
+                tool_results[tool_name] = {"error": exc.reason}
+                stages[idx].update({"status": "failed", "output": {"error": exc.reason}})
+                await save(stages[idx])
+                raise
         except Exception as exc:
             exc_msg = str(exc)
-            context[tool_name] = {"error": exc_msg}
-            tool_results[tool_name] = {"error": exc_msg}
-            stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
-            await save(stages[idx])
-            raise PipelineStageFailureError(tool_name, exc_msg) from exc
+            recovered = build_design_fallback(tool_name, context, reason=exc_msg)
+            if recovered is not None:
+                # Solo validar coherencia si la etapa está en el gate; stubs g09 no lo están.
+                if tool_name in COHERENCE_TOOLS:
+                    try:
+                        validate_output_coherence(tool_name, recovered, context)
+                    except PipelineStageFailureError:
+                        recovered = None
+            if recovered is not None:
+                log.warning("%s error (%s) — usando fallback anclado", tool_name, exc_msg[:160])
+                context[tool_name] = recovered
+                tool_results[tool_name] = {
+                    "tool": tool_name,
+                    "model_used": f"deterministic-{tool_name}-fallback",
+                    "tokens_used": 0,
+                    "latency_ms": 0,
+                    "output": recovered,
+                }
+                stages[idx].update({
+                    "status": "completed",
+                    "model_used": f"deterministic-{tool_name}-fallback",
+                    "tokens_used": 0,
+                    "latency_ms": 0,
+                    "output": recovered,
+                    "recovery": "case_anchor_fallback",
+                    "first_failure": exc_msg[:240],
+                })
+                context.pop("coherence_retry_note", None)
+                await save(stages[idx])
+            else:
+                context[tool_name] = {"error": exc_msg}
+                tool_results[tool_name] = {"error": exc_msg}
+                stages[idx].update({"status": "failed", "output": {"error": exc_msg}})
+                await save(stages[idx])
+                raise PipelineStageFailureError(tool_name, exc_msg) from exc
 
     return tool_results, stages
 

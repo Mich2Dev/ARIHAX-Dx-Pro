@@ -88,6 +88,9 @@ _COHERENCE_TOOLS = frozenset({
     "g13_redactor",
 })
 
+# Export público para el orquestador (reintentos / recovery).
+COHERENCE_TOOLS = _COHERENCE_TOOLS
+
 
 def _normalize(text: str) -> str:
     t = unicodedata.normalize("NFD", text.lower())
@@ -254,17 +257,9 @@ def _check_g06_process(anchors: dict[str, Any], output: dict) -> list[str]:
 
 
 def _check_g04_cartography(anchors: dict[str, Any], output: dict) -> list[str]:
-    parts: list[str] = []
-    for case in output.get("industry_cases") or []:
-        if isinstance(case, dict):
-            parts.extend(
-                str(case.get(k) or "")
-                for k in ("problem", "solution", "result", "company_type")
-            )
-    sp = output.get("sector_standard_process") or {}
-    if isinstance(sp, dict):
-        parts.append(str(sp.get("description") or ""))
-    blob = _normalize(" ".join(parts))
+    # Incluir TODO el JSON: a veces el LLM ancla bien en benchmarks/best_practices
+    # y deja industry_cases genéricos — antes solo mirábamos cases + description.
+    blob = _output_text(output)
     issues = _check_drift(anchors, blob)
     issues.extend(_check_anchor_overlap(anchors, blob, min_hits=2))
     return issues

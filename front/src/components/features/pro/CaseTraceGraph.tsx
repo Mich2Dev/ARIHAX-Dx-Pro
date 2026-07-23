@@ -41,9 +41,10 @@ type Props = {
 type SimNode = SimulationNodeDatum & NetNode & { x: number; y: number; degree: number };
 type SimLink = SimulationLinkDatum<SimNode> & { weight: number; live: boolean };
 
-const SECTION_FILTER: Partial<Record<BrainSectionHint, GraphFilterId>> = {
-  encargo: "all",
+const SECTION_FILTER: Record<BrainSectionHint, GraphFilterId> = {
+  encargo: "encargo",
   metodo: "metodo",
+  resolucion: "triz",
   campo: "field",
   sintesis: "pipeline",
   docs: "report",
@@ -51,12 +52,31 @@ const SECTION_FILTER: Partial<Record<BrainSectionHint, GraphFilterId>> = {
   mapa: "all",
 };
 
+const SECTION_VIEW: Record<BrainSectionHint, string> = {
+  encargo: "Encargo",
+  metodo: "Fenómeno",
+  resolucion: "Resolución",
+  campo: "Campo",
+  sintesis: "Síntesis",
+  sello: "Sello",
+  docs: "Documentos",
+  mapa: "Mapa",
+};
+
+/** Estado primero (misma lógica visual que los chips); familia solo matiza el hecho. */
 function nodeFill(n: NetNode) {
   if (n.activation === "blocked" || n.status === "failed") return "#8b3a3a";
   if (n.activation === "current" || n.status === "running") return "#9b6d4d";
   if (n.status === "done") return kindHue(n.kind);
-  return "#a8a49c";
+  return "#b0aaa0";
 }
+
+const STATUS_LEGEND = [
+  { label: "Hecho", color: "#56624b" },
+  { label: "En curso", color: "#9b6d4d" },
+  { label: "Pendiente", color: "#b0aaa0" },
+  { label: "Bloqueado", color: "#8b3a3a" },
+] as const;
 
 /** Obsidian: más links → círculo más grande. */
 function nodeRadius(n: { weight?: number; kind?: string; degree?: number }) {
@@ -114,11 +134,13 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
       if (f.id === "all") return true;
       if (f.id === "triz") return hasTriz;
       if (f.id === "metodo") {
-        // Método DX: G01–G09 o clúster fenomenológico
         return (
           hasPhenNodes
           || graph.nodes.some((n) => n.visible && (n.id.startsWith("design:") || n.layerName === "Método DX"))
         );
+      }
+      if (f.id === "encargo") {
+        return graph.nodes.some((n) => n.visible && (n.kind === "material" || n.kind === "hypothesis"));
       }
       return graph.nodes.some((n) => n.visible && nodeMatchesFilter(n, f.id));
     });
@@ -163,10 +185,14 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
 
   const emptyFilterHint =
     filter === "triz"
-      ? "TRIZ solo aparece si nombraste fenómeno y salieron contradicciones. Este caso cerró el ciclo Pro sin ese enriquecimiento — usá Síntesis o Método DX."
+      ? "Resolución aparece cuando hay contradicciones o motor nombrado. Si el caso cerró sin ese núcleo, mirá Fenómeno o Síntesis."
       : filter === "metodo" && !hasPhenNodes
-        ? "Método DX muestra agentes G01–G09 del instrumento. Si no ves nodos, el diseño aún no dejó stages en este caso."
-        : "No hay nodos en este filtro para este caso.";
+        ? "Fenómeno muestra el nombramiento y los agentes G01–G09. Si está vacío, el diseño aún no dejó traza en este caso."
+        : filter === "encargo"
+          ? "Encargo muestra el material e hipótesis cargados al abrir el caso."
+          : "No hay nodos en este filtro para este caso.";
+
+  const viewLabel = section ? SECTION_VIEW[section] : null;
 
   const nodeIdsKey = useMemo(() => filteredNodes.map((n) => n.id).join(","), [filteredNodes]);
   const layoutKey = useMemo(
@@ -484,7 +510,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                 letterSpacing: "0.1em",
               }}
             >
-              ARQUITECTURA DX
+              MAPA DEL CASO{viewLabel ? ` · ${viewLabel.toUpperCase()}` : ""}
             </p>
             <p
               style={{
@@ -498,8 +524,8 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
             >
               {graph.stats.clientName}
             </p>
-            <p style={{ margin: "4px 0 0", fontSize: 12, color: "#706f69" }}>
-              {graph.phaseLabel} · {pct}% · {filteredNodes.length} nodos · clic = qué pasó / por qué
+            <p style={{ margin: "4px 0 0", fontSize: 12, color: "#706f69", lineHeight: 1.4 }}>
+              {graph.phaseLabel} · {pct}% recorrido · {filteredNodes.length} nodos visibles
             </p>
           </div>
           {!companion && (
@@ -555,7 +581,7 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
           )}
         </div>
 
-        <div style={{ display: "flex", gap: 0, flexWrap: "wrap", border: "1px solid rgba(23,23,23,0.1)" }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
           {availableFilters.map((f) => {
             const on = filter === f.id;
             return (
@@ -565,20 +591,56 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                 onClick={() => applyFilter(f.id)}
                 title={f.hint}
                 style={{
-                  padding: companion ? "7px 9px" : "8px 11px",
-                  border: "none",
-                  borderRight: "1px solid rgba(23,23,23,0.08)",
-                  background: on ? "#171717" : "#fff",
-                  color: on ? "#f4f1ea" : "#706f69",
-                  fontSize: 10,
+                  padding: companion ? "6px 10px" : "7px 11px",
+                  border: on ? "1px solid #171717" : "1px solid rgba(23,23,23,0.14)",
+                  background: on ? "#171717" : "rgba(255,255,255,0.85)",
+                  color: on ? "#f4f1ea" : "#171717",
+                  fontSize: 11,
+                  fontWeight: 500,
                   fontFamily: "IBM Plex Mono, monospace",
                   cursor: "pointer",
+                  boxShadow: "none",
+                  borderRadius: 0,
                 }}
               >
                 {f.label}
               </button>
             );
           })}
+        </div>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "8px 14px",
+            alignItems: "center",
+          }}
+          aria-label="Leyenda de estados"
+        >
+          {STATUS_LEGEND.map((s) => (
+            <span
+              key={s.label}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 10,
+                fontFamily: "IBM Plex Mono, monospace",
+                color: "#706f69",
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  background: s.color,
+                  border: "1px solid rgba(23,23,23,0.12)",
+                  flexShrink: 0,
+                }}
+              />
+              {s.label}
+            </span>
+          ))}
         </div>
       </header>
 
@@ -774,13 +836,17 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                     sel ||
                     (selectedId
                       ? connected.has(n.id)
-                      : n.degree >= 3 ||
+                      : n.degree >= (companion ? 2 : 3) ||
                         n.kind === "phenomenon" ||
                         n.kind === "epoche" ||
+                        n.kind === "motor" ||
                         n.kind === "finding" ||
-                        view.k > 1.15);
+                        n.kind === "document" ||
+                        n.activation === "current" ||
+                        view.k > 1.05);
                   const raw = companion ? n.short || n.label : n.label;
-                  const label = raw.length > (companion ? 16 : 20) ? `${raw.slice(0, companion ? 15 : 19)}…` : raw;
+                  const maxLen = companion ? 18 : 22;
+                  const label = raw.length > maxLen ? `${raw.slice(0, maxLen - 1)}…` : raw;
                   return (
                     <g
                       key={n.id}
@@ -794,28 +860,31 @@ export function CaseTraceGraph({ caseData, variant = "full", section }: Props) {
                       opacity={dim ? 0.22 : 1}
                     >
                       {sel && (
-                        <circle r={r + 6} fill="none" stroke="#171717" strokeWidth={1.2} strokeOpacity={0.55} />
+                        <circle r={r + 5} fill="none" stroke="#171717" strokeWidth={1.2} strokeOpacity={0.5} />
                       )}
-                      <circle
-                        r={r + 3}
-                        fill={nodeFill(n)}
-                        opacity={0.18}
-                        style={{ pointerEvents: "none" }}
-                      />
+                      {/* Halo solo en el nodo activo — menos “globo 3D” */}
+                      {sel && (
+                        <circle
+                          r={r + 2.5}
+                          fill={nodeFill(n)}
+                          opacity={0.14}
+                          style={{ pointerEvents: "none" }}
+                        />
+                      )}
                       <circle
                         r={r}
                         fill={nodeFill(n)}
-                        stroke={sel ? "#171717" : "rgba(255,255,255,0.85)"}
-                        strokeWidth={sel ? 1.6 : 1.1}
+                        stroke={sel ? "#171717" : "rgba(244,241,234,0.9)"}
+                        strokeWidth={sel ? 1.5 : 1}
                       />
                       {showLabel && (
                         <text
-                          y={r + 13}
+                          y={r + 12}
                           textAnchor="middle"
                           fill="#171717"
                           fontSize={9.5}
                           fontFamily="IBM Plex Mono, monospace"
-                          opacity={sel ? 1 : 0.82}
+                          opacity={sel ? 1 : 0.78}
                           style={{ pointerEvents: "none" }}
                         >
                           {label}

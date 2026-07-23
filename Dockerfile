@@ -37,8 +37,9 @@ WORKDIR /app
 # Configurar Postgres y Supervisor
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY start-cloudrun.sh /start-cloudrun.sh
-RUN sed -i 's/\r$//' /start-cloudrun.sh /app/start-pg.sh \
-    && chmod +x /start-cloudrun.sh /app/start-pg.sh
+COPY start-frontend.sh /app/start-frontend.sh
+RUN sed -i 's/\r$//' /start-cloudrun.sh /app/start-pg.sh /app/start-frontend.sh \
+    && chmod +x /start-cloudrun.sh /app/start-pg.sh /app/start-frontend.sh
 
 # Crear carpetas de datos necesarias
 RUN mkdir -p /app/ARHIAX-Dx-Pro/data/cases /app/ARHIAX-Dx-Pro/data/exports /app/back/var
