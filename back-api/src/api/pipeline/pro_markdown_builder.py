@@ -57,6 +57,17 @@ def _part_header(part: str, title: str, subtitle: str) -> list[str]:
 
 
 def build_pro_markdown(case: Any) -> str:
+    # Preferir narrativa Governex (Hallazgos) cuando hay fenómeno nombrado.
+    try:
+        from api.pipeline.pro_hallazgos_executive import (
+            build_hallazgos_executive_markdown,
+            phenomenon_ready_for_hallazgos,
+        )
+        if phenomenon_ready_for_hallazgos(case):
+            return build_hallazgos_executive_markdown(case)
+    except Exception:
+        pass
+
     data = build_pro_report_data(case)
     meta = data["meta"]
     exec_ = data["executive"]

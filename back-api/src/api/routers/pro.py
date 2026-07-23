@@ -23,7 +23,7 @@ import asyncio
 import hashlib
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -249,6 +249,106 @@ def _synthesis_pipeline_complete(case: ProCase) -> bool:
     return all(by.get(tool) == "completed" for tool in ANALYSIS_TOOLS)
 
 
+# Si la API se reinicia mid-G0x, la tarea background muere y el caso queda
+# en designing/design_recovering con una etapa "running" para siempre.
+DESIGN_ORPHAN_STALE_MINUTES = 10
+
+
+def _parse_iso_dt(value: Any) -> datetime | None:
+    if not value or not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _design_run_anchor_time(case: ProCase) -> datetime | None:
+    payload = case.input_payload if isinstance(case.input_payload, dict) else {}
+    recovery = payload.get("recovery") if isinstance(payload, dict) else None
+    if isinstance(recovery, dict):
+        started = _parse_iso_dt(recovery.get("started_at"))
+        if started is not None:
+            return started
+    updated = case.updated_at
+    if updated is None:
+        return None
+    if updated.tzinfo is None:
+        return updated.replace(tzinfo=timezone.utc)
+    return updated
+
+
+def _running_design_stage(case: ProCase) -> dict | None:
+    for stage in case.pipeline_stages or []:
+        if isinstance(stage, dict) and stage.get("status") == "running":
+            return stage
+    return None
+
+
+def _reconcile_stale_design_orphan(
+    case: ProCase,
+    *,
+    now: datetime | None = None,
+    stale_minutes: int = DESIGN_ORPHAN_STALE_MINUTES,
+) -> bool:
+    """
+    Si G01–G09 quedó 'running' sin proceso vivo (p.ej. restart de API),
+    pasa a design_failed recuperable para que el CTA vuelva a habilitarse.
+    """
+    if case.case_status not in {"designing", "design_recovering"}:
+        return False
+    if case.approval_status in {"approved", "published"}:
+        return False
+    running = _running_design_stage(case)
+    if running is None:
+        return False
+    anchor = _design_run_anchor_time(case)
+    if anchor is None:
+        return False
+    clock = now or datetime.now(timezone.utc)
+    if clock - anchor < timedelta(minutes=stale_minutes):
+        return False
+
+    tool = str(running.get("tool_name") or "unknown")
+    error = (
+        f"{tool}: proceso de arquitectura huérfano "
+        f"(sin avance >{stale_minutes} min; suele ser reinicio de API mid-pipeline). "
+        "Pulse Recuperar arquitectura."
+    )
+    stages = [dict(item) for item in (case.pipeline_stages or [])]
+    for stage in stages:
+        if stage.get("status") == "running":
+            stage["status"] = "failed"
+            stage["error"] = error[:500]
+    case.pipeline_stages = stages
+    failure = {
+        "phase": "design",
+        "tool": tool,
+        "recoverable": True,
+        "error": error[:800],
+        "failed_at": clock.isoformat(),
+        "reason": "stale_design_orphan",
+    }
+    case.case_status = "design_failed"
+    case.pmel_outcome = "DENY"
+    case.approval_status = "draft"
+    case.fusion_result = {
+        "outcome": "ERROR",
+        "error": error,
+        "failure": failure,
+    }
+    sessions = case.survey_sessions or []
+    if sessions:
+        sessions[-1].status = "error"
+    return True
+
+
 def _reconcile_corrupt_case_status(case: ProCase) -> bool:
     """
     Auto-repara estados imposibles (p.ej. approval=approved + case_status=error
@@ -286,18 +386,27 @@ def _reconcile_corrupt_case_status(case: ProCase) -> bool:
 
 
 async def _persist_reconcile_if_needed(db: AsyncSession, case: ProCase) -> None:
-    if not _reconcile_corrupt_case_status(case):
+    from sqlalchemy.orm.attributes import flag_modified
+
+    reason = None
+    if _reconcile_corrupt_case_status(case):
+        reason = "sealed_case_had_stale_pipeline_error"
+    elif _reconcile_stale_design_orphan(case):
+        reason = "stale_design_orphan"
+        flag_modified(case, "pipeline_stages")
+        flag_modified(case, "fusion_result")
+    if reason is None:
         return
     _write_evidence(
         db,
         case,
         "case_status_auto_reconciled",
-        outcome="PERMIT",
+        outcome="PERMIT" if reason == "sealed_case_had_stale_pipeline_error" else "DENY",
         agent="StateGuard",
         payload={
             "restored_status": case.case_status,
             "approval_status": case.approval_status,
-            "reason": "sealed_case_had_stale_pipeline_error",
+            "reason": reason,
         },
     )
     await db.commit()
@@ -1487,6 +1596,28 @@ async def recover_case_design(
     case = result.scalar_one_or_none()
     if not case:
         raise HTTPException(status_code=404, detail="Caso no encontrado")
+
+    # Si quedó design_recovering con etapa running huérfana, liberar y permitir re-recuperar.
+    if _reconcile_stale_design_orphan(case):
+        flag_modified(case, "pipeline_stages")
+        flag_modified(case, "fusion_result")
+        _write_evidence(
+            db,
+            case,
+            "case_status_auto_reconciled",
+            outcome="DENY",
+            agent="StateGuard",
+            payload={"restored_status": case.case_status, "reason": "stale_design_orphan_on_recover"},
+        )
+        await db.commit()
+        result = await db.execute(
+            select(ProCase)
+            .options(selectinload(ProCase.survey_sessions).selectinload(ProSurveySession.responses))
+            .where(ProCase.id == case_id)
+            .with_for_update()
+        )
+        case = result.scalar_one()
+
     if case.case_status in {"designing", "design_recovering", "running"}:
         raise HTTPException(status_code=409, detail="El caso ya tiene una ejecución en curso.")
     if case.approval_status in {"approved", "published"} or case.case_status in {"approved", "published"}:
@@ -1963,21 +2094,25 @@ async def generate_deliverables(
     if case.case_status not in ("approved", "published"):
         raise HTTPException(status_code=403, detail="Los entregables solo se generan después de aprobación HIL.")
 
+    from api.pipeline.pro_hallazgos_executive import phenomenon_ready_for_hallazgos
     from api.pipeline.pro_markdown_builder import build_pro_markdown
     from api.pipeline.pro_report_data import build_pro_report_data, validate_report_for_deliverables
-    report_data = build_pro_report_data(case)
-    report_gaps = validate_report_for_deliverables(report_data, case)
-    if report_gaps:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": (
-                    "El sistema no puede generar el informe: hay secciones incoherentes "
-                    "o incompletas. Use «Regenerar informe» para que los agentes lo reconstruyan."
-                ),
-                "missing_sections": report_gaps,
-            },
-        )
+
+    # Hallazgos Governex: no exige el outline denso antiguo (madurez/IRR/etc.).
+    if not phenomenon_ready_for_hallazgos(case):
+        report_data = build_pro_report_data(case)
+        report_gaps = validate_report_for_deliverables(report_data, case)
+        if report_gaps:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": (
+                        "El sistema no puede generar el informe: hay secciones incoherentes "
+                        "o incompletas. Use «Regenerar informe» para que los agentes lo reconstruyan."
+                    ),
+                    "missing_sections": report_gaps,
+                },
+            )
     md = build_pro_markdown(case)
     grammar_report = lint_markdown(md, source=f"pro_case:{case.case_id}", audience="executive")
     decision = grammar_report.get("publish_decision") or {}
@@ -2197,9 +2332,67 @@ async def download_technical_solution_docx(
         content = build_technical_solution_docx(case)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    fname = _phenomenon_download_name(case, "solucion_tecnica", "docx")
+    fname = _phenomenon_download_name(case, "solucion_tecnica").replace(".md", ".docx")
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/cases/{case_id}/download/mep")
+async def download_mep_plan(
+    case_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """MEP + sprints SP1…N — plan de obra post-decisión (MD)."""
+    import io
+    from api.pipeline.pro_mep_sprints import build_mep_and_sprints_markdown
+
+    case = await db.get(ProCase, case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="Caso no encontrado")
+    await _persist_reconcile_if_needed(db, case)
+    if case.case_status not in ("approved", "published", "review_pending"):
+        raise HTTPException(status_code=403, detail="El MEP se descarga tras síntesis (revisión o sello).")
+    _require_phenomenon_complete(case)
+    try:
+        md = build_mep_and_sprints_markdown(case)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"No se pudo generar MEP: {exc}") from exc
+    fname = _phenomenon_download_name(case, "plan_ejecucion_mep")
+    return StreamingResponse(
+        io.BytesIO(md.encode("utf-8")),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/cases/{case_id}/download/mep/docx")
+async def download_mep_plan_docx(
+    case_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    """MEP + sprints en Word."""
+    import io
+    from api.pipeline.pro_mep_sprints import build_mep_and_sprints_markdown
+    from api.pipeline.pro_pack_docx import markdown_to_pack_docx
+
+    case = await db.get(ProCase, case_id)
+    if not case:
+        raise HTTPException(status_code=404, detail="Caso no encontrado")
+    await _persist_reconcile_if_needed(db, case)
+    if case.case_status not in ("approved", "published", "review_pending"):
+        raise HTTPException(status_code=403, detail="El MEP se descarga tras síntesis (revisión o sello).")
+    _require_phenomenon_complete(case)
+    try:
+        from api.pipeline.pro_pack_docx import build_mep_docx
+        content = build_mep_docx(case)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"No se pudo generar MEP DOCX: {exc}") from exc
+    fname = _phenomenon_download_name(case, "plan_ejecucion_mep").replace(".md", ".docx")
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -2239,15 +2432,31 @@ async def download_deliverable(
     evidence = [_evidence_summary(e) for e in (case.evidence_entries or [])]
 
     if target == "markdown":
+        from api.pipeline.pro_hallazgos_executive import (
+            build_hallazgos_executive_markdown,
+            phenomenon_ready_for_hallazgos,
+        )
         from api.pipeline.pro_markdown_builder import build_pro_markdown
-        md = (case.render_result or {}).get("markdown") or build_pro_markdown(case)
+        if phenomenon_ready_for_hallazgos(case):
+            md = build_hallazgos_executive_markdown(case)
+        else:
+            md = (case.render_result or {}).get("markdown") or build_pro_markdown(case)
         return StreamingResponse(io.BytesIO(md.encode("utf-8")), media_type="text/markdown; charset=utf-8",
                                  headers={"Content-Disposition": f'attachment; filename="{safe_name}_diagnostico.md"'})
 
     if target == "docx":
-        from api.pipeline.pro_docx_builder import build_pro_docx
         try:
-            content = build_pro_docx(case, evidence)
+            from api.pipeline.pro_hallazgos_executive import (
+                build_hallazgos_executive_markdown,
+                phenomenon_ready_for_hallazgos,
+            )
+            from api.pipeline.pro_pack_docx import markdown_to_pack_docx
+            if phenomenon_ready_for_hallazgos(case):
+                md = (case.render_result or {}).get("markdown") or build_hallazgos_executive_markdown(case)
+                content = markdown_to_pack_docx(md)
+            else:
+                from api.pipeline.pro_docx_builder import build_pro_docx
+                content = build_pro_docx(case, evidence)
         except Exception as exc:
             raise HTTPException(
                 status_code=500,
@@ -2258,22 +2467,23 @@ async def download_deliverable(
                                  headers={"Content-Disposition": f'attachment; filename="{safe_name}_diagnostico.docx"'})
 
     if target == "pdf":
-        from api.pipeline.pro_markdown_builder import build_pro_markdown
+        from api.pipeline.pro_hallazgos_executive import phenomenon_ready_for_hallazgos
         from api.pipeline.pro_pdf_builder import build_pro_pdf
         from api.pipeline.pro_report_data import build_pro_report_data, validate_report_for_deliverables
-        report_data = build_pro_report_data(case)
-        report_gaps = validate_report_for_deliverables(report_data, case)
-        if report_gaps:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": (
-                        "El sistema no puede generar el PDF: hay contenido incoherente con el caso. "
-                        "Use «Regenerar informe» en el panel de resultados."
-                    ),
-                    "missing_sections": report_gaps,
-                },
-            )
+        if not phenomenon_ready_for_hallazgos(case):
+            report_data = build_pro_report_data(case)
+            report_gaps = validate_report_for_deliverables(report_data, case)
+            if report_gaps:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": (
+                            "El sistema no puede generar el PDF: hay contenido incoherente con el caso. "
+                            "Use «Regenerar informe» en el panel de resultados."
+                        ),
+                        "missing_sections": report_gaps,
+                    },
+                )
         try:
             content = build_pro_pdf(case, evidence)
         except RuntimeError as exc:

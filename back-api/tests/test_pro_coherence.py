@@ -129,3 +129,28 @@ def test_g06_fallback_from_case_anchors_is_coherent():
     # Sin metadata interna, el contenido anclado conserva la coherencia.
     plain = {k: v for k, v in fb.items() if not str(k).startswith("_")}
     assert coherence_issues("g06_bpmn_architect", plain, ctx) == []
+
+
+def test_coherence_rejects_telecom_bpmn_on_hvac_case():
+    ctx = {
+        "objective": "Lentitud en cotización y requisición de climatización retail",
+        "sector": "Construcción / HVAC",
+        "domain": "Ingeniería en climatización",
+        "subprocess": "cotización, requisición",
+        "paquete_hipotesis": [],
+    }
+    ctx["case_anchors"] = build_case_anchors(ctx)
+    bad_g06 = {
+        "process_name": "Gestión de Reclamaciones por Discrepancias en Facturación de Servicios de Telecomunicaciones",
+        "activities": [{"name": "Cliente detecta discrepancia en factura", "lane": "Cliente"}],
+    }
+    issues = coherence_issues("g06_bpmn_architect", bad_g06, ctx)
+    assert issues
+    bad_g07 = {
+        "bottlenecks": [
+            {"name": "Demoras en la aprobación de solicitudes de crédito"},
+            {"name": "Ineficiencia en la gestión de quejas y reclamos"},
+        ]
+    }
+    issues7 = coherence_issues("g07_cuellos", bad_g07, ctx)
+    assert issues7

@@ -1032,7 +1032,16 @@ def _add_section(story: list, elems: list, *, page_break: bool = True) -> None:
 
 
 def build_pro_pdf(case: Any, evidence: list | None = None) -> bytes:
-    """Genera PDF denso desde datos del pipeline (sin placeholders genéricos)."""
+    """Genera PDF ejecutivo. Preferencia: Hallazgos Governex si hay fenómeno."""
+    try:
+        from api.pipeline.pro_hallazgos_executive import (
+            build_hallazgos_executive_pdf,
+            phenomenon_ready_for_hallazgos,
+        )
+        if phenomenon_ready_for_hallazgos(case):
+            return build_hallazgos_executive_pdf(case)
+    except Exception:
+        pass
     from api.pipeline.pro_pdf_report import build_pro_pdf_dense
     return build_pro_pdf_dense(case, evidence)
 

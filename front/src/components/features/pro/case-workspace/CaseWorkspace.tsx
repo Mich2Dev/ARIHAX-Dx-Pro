@@ -1464,7 +1464,7 @@ function DocsHub({
   }
 
   async function downloadPack(
-    kind: "dx" | "dx-docx" | "technical" | "technical-docx" | "pdf" | "docx" | "markdown",
+    kind: "dx" | "dx-docx" | "technical" | "technical-docx" | "mep" | "mep-docx" | "pdf" | "docx" | "markdown",
   ) {
     setPackError(null);
     setDlError(null);
@@ -1484,6 +1484,14 @@ function DocsHub({
       }
       if (kind === "technical-docx") {
         await downloadBlob(`/pro/cases/${caseId}/download/technical/docx`, "solucion_tecnica.docx");
+        return;
+      }
+      if (kind === "mep") {
+        await downloadBlob(`/pro/cases/${caseId}/download/mep`, "plan_ejecucion_mep.md");
+        return;
+      }
+      if (kind === "mep-docx") {
+        await downloadBlob(`/pro/cases/${caseId}/download/mep/docx`, "plan_ejecucion_mep.docx");
         return;
       }
       if (sealed) {
@@ -1539,7 +1547,7 @@ function DocsHub({
       title: "2 · Ejecutivo",
       subtitle: "Decisión de negocio",
       body: sealed
-        ? "Qué pasa, cuánto duele y qué decidir. Preferí PDF para enviar."
+        ? "Espejo para decidir: qué pasa, cuánto duele, qué se libera y el siguiente paso. Preferí PDF para enviar al sponsor."
         : "Se libera al sellar. Mientras: leé Síntesis.",
       ready: sealed,
       primary: sealed ? () => downloadPack("pdf") : () => onGo("sello"),
@@ -1553,11 +1561,11 @@ function DocsHub({
       audience: "Para quien implementa",
       kicker: phenOk && motorOk && reviewOrSealed ? "LISTO" : phenOk && motorOk ? "CASI" : "HUECO",
       title: "3 · Técnico",
-      subtitle: "Cómo se implementa",
+      subtitle: "La solución se implementa así",
       body:
         phenOk && motorOk
           ? reviewOrSealed
-            ? `Plan anclado al motor «${motorName}». DOCX para editar · MD para texto.`
+            ? `Sistema anclado al motor «${motorName}»: qué se construye, cómo se acopla, umbrales y sprints. Stack = referencia, no marca fija.`
             : "Motor listo; disponible desde revisión o sello."
           : "Sin motor no hay solución técnica. Volvé a Resolución.",
       ready: Boolean(phenOk && motorOk && reviewOrSealed),
@@ -1567,6 +1575,23 @@ function DocsHub({
       secondaryLabel: "También MD",
       busyKeys: ["technical", "technical-docx"] as const,
     },
+    {
+      id: "mep",
+      audience: "Plan de obra (post-sí)",
+      kicker: phenOk && motorOk && reviewOrSealed ? "LISTO" : "POST-SÍNTESIS",
+      title: "MEP + Sprints",
+      subtitle: "Hoja de ruta de ejecución",
+      body:
+        phenOk && motorOk && reviewOrSealed
+          ? "Plan maestro + SP1…N (meta, alcance, hecho, secuencia). Lo genera el sistema desde el fenómeno."
+          : "Disponible con fenómeno + motor en revisión o sello.",
+      ready: Boolean(phenOk && motorOk && reviewOrSealed),
+      primary: () => downloadPack("mep-docx"),
+      primaryLabel: "Descargar DOCX",
+      secondary: () => downloadPack("mep"),
+      secondaryLabel: "También MD",
+      busyKeys: ["mep", "mep-docx"] as const,
+    },
   ] as const;
 
   return (
@@ -1574,9 +1599,54 @@ function DocsHub({
       <SectionIntro
         kicker="Paquete del caso"
         title="Documentos"
-        body="Tres roles, no tres formatos: 1 DX (equipo) · 2 Ejecutivo (sponsor) · 3 Técnico (implementación)."
+        body="Cada pieza tiene un uso distinto. No son tres formatos del mismo informe."
       />
 
+      <div
+        style={{
+          marginBottom: 20,
+          padding: "16px 18px",
+          border: "1px solid rgba(36,60,79,0.18)",
+          background: "linear-gradient(180deg, rgba(36,60,79,0.04), transparent)",
+        }}
+      >
+        <p
+          style={{
+            margin: "0 0 10px",
+            fontSize: 11,
+            fontFamily: "IBM Plex Mono, monospace",
+            letterSpacing: "0.08em",
+            color: "#243c4f",
+          }}
+        >
+          CÓMO USAR ESTE PAQUETE
+        </p>
+        <ol
+          style={{
+            margin: 0,
+            paddingLeft: 18,
+            fontSize: 13,
+            lineHeight: 1.55,
+            color: "#3d3c38",
+          }}
+        >
+          <li style={{ marginBottom: 6 }}>
+            <strong>1 · DX</strong> — lectura interna del método (fenómeno + motor). Alinea al equipo antes de hablar con el sponsor.
+          </li>
+          <li style={{ marginBottom: 6 }}>
+            <strong>2 · Ejecutivo</strong> — espejo para el sponsor: qué pasa, qué duele, qué decidir. Es la pieza que se presenta o se envía.
+          </li>
+          <li style={{ marginBottom: 6 }}>
+            <strong>3 · Técnico</strong> — «tu solución se implementa así»: sistema anclado al motor, acoplamientos, umbrales y sprints. Para quien construye.
+          </li>
+          <li style={{ marginBottom: 0 }}>
+            <strong>MEP + Sprints</strong> — hoja de ruta de obra tras el sí (detalle de ejecución por sprint).
+          </li>
+        </ol>
+        <p style={{ margin: "12px 0 0", fontSize: 12, color: "#706f69", lineHeight: 1.45 }}>
+          Dx cierra el diagnóstico y el paquete. La implementación es otra fase (mismo equipo u otro), con el técnico/MEP como base.
+        </p>
+      </div>
       {(packError || dlError || deliverablesFailed) && (
         <div
           style={{

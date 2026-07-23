@@ -58,12 +58,32 @@ _DRIFT_RULES: list[dict[str, Any]] = [
             r"cartera",
         ],
     },
+    {
+        "id": "telecom_billing",
+        "output_patterns": [
+            r"telecomunic",
+            r"discrepancias? en facturaci",
+            r"reclamaciones? por discrepancia",
+            r"departamento de facturaci",
+            r"\bvoip\b",
+            r"servicios de telecomunic",
+        ],
+        "anchor_patterns": [
+            r"telecomunic",
+            r"telecom",
+            r"facturaci[oó]n de servicios",
+            r"\bvoip\b",
+            r"operador (m[oó]vil|telefon)",
+        ],
+    },
 ]
 
 _COHERENCE_TOOLS = frozenset({
     "g03_cienciometro",
     "g04_cartografo",
     "g06_bpmn_architect",
+    "g07_cuellos",
+    "g08_optimizador",
     "g12_hallazgos",
     "g13_redactor",
 })
@@ -266,7 +286,7 @@ def coherence_issues(tool_name: str, output: Any, context: dict[str, Any]) -> li
         issues.extend(_check_g06_process(anchors, output))
     elif tool_name == "g04_cartografo":
         issues.extend(_check_g04_cartography(anchors, output))
-    elif tool_name in ("g03_cienciometro", "g12_hallazgos", "g13_redactor"):
+    elif tool_name in ("g03_cienciometro", "g07_cuellos", "g08_optimizador", "g12_hallazgos", "g13_redactor"):
         issues.extend(_check_anchor_overlap(anchors, text, min_hits=2))
 
     # G03 debe estar en español si el caso está en español
