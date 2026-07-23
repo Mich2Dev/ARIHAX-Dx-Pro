@@ -23,6 +23,101 @@ def _line(title: str, body: str | None) -> list[str]:
     return [f"### {title}", "", str(body).strip(), ""]
 
 
+def _txt(val: Any, fallback: str = "") -> str:
+    if val is None:
+        return fallback
+    s = str(val).strip()
+    return s or fallback
+
+
+def _lens_expansions(
+    lens: dict[str, Any],
+    *,
+    phenomenon: str,
+    next_label: str | None,
+    idx: int,
+) -> tuple[str, str, str]:
+    """Expansión determinista ES: Qué revela / Qué no explica sola / Puente."""
+    finding = _txt(lens.get("finding") or lens.get("insight") or lens.get("answer"))
+    question = _txt(lens.get("question") or lens.get("operative_question"))
+    tradition = _txt(lens.get("tradition") or lens.get("id") or f"Punta {idx + 1}")
+    phen = phenomenon or "el fenómeno operativo"
+
+    revela = _txt(lens.get("what_reveals") or lens.get("reveals"))
+    if not revela:
+        if finding and question:
+            revela = (
+                f"Desde {tradition}, la pregunta «{question}» deja ver que {finding} "
+                f"No es un dato aislado: es un ángulo de {phen}."
+            )
+        elif finding:
+            revela = (
+                f"Esta punta muestra que {finding} "
+                f"La lectura aporta una cara concreta de {phen}."
+            )
+        elif question:
+            revela = (
+                f"La pregunta operativa «{question}» obliga a mirar {phen} "
+                f"sin reducir el caso a un diagnóstico ingenuo."
+            )
+        else:
+            revela = (
+                f"La punta {tradition} aporta un corte parcial de {phen}: "
+                f"qué se ve cuando se suspende el nombre fácil del problema."
+            )
+
+    no_explica = _txt(lens.get("what_does_not_explain") or lens.get("limits"))
+    if not no_explica:
+        no_explica = (
+            f"Por sí sola, {tradition} no cierra el caso: no localiza el acoplamiento roto "
+            f"ni fija el motor. Explica un ángulo de {phen}, no la contradicción maestra completa."
+        )
+
+    puente = _txt(lens.get("bridge_next") or lens.get("bridge"))
+    if not puente:
+        if next_label:
+            puente = (
+                f"El hallazgo empuja a la siguiente punta ({next_label}): "
+                f"pasar de lo que se ve aquí a dónde se rompe el flujo y qué regla lo ordenaría."
+            )
+        else:
+            puente = (
+                f"Con esta punta saturada, el paso siguiente es converger: "
+                f"nombrar {phen} como un solo fenómeno y derivar la contradicción / motor."
+            )
+    return revela, no_explica, puente
+
+
+def _motor_operative_reading(
+    *,
+    motor_name: str,
+    rule: str,
+    symptom: str,
+) -> list[str]:
+    """Tres párrafos: tipicidad, excepción, traza."""
+    name = motor_name or "el motor de resolución"
+    rule_txt = rule or "lo repetible al sistema; lo excepcional a la persona"
+    # Sustantivos del síntoma (palabras > 4 chars) para anclar la prosa
+    nouns = [w.strip(".,;:()«»\"'") for w in symptom.replace("/", " ").split() if len(w) > 4]
+    noun_bit = ", ".join(nouns[:4]) if nouns else "la fricción operativa del caso"
+
+    tipicidad = (
+        f"**Tipicidad.** Bajo «{name}», lo que se repite alrededor de {noun_bit} "
+        f"debe poder proponerse por el sistema. Regla de anclaje: {rule_txt}."
+    )
+    excepcion = (
+        f"**Excepción.** Lo que sale de umbral —juicio irreemplazable, novedad, riesgo— "
+        f"queda en la persona. El motor no automatiza el criterio: lo separa de la rutina "
+        f"que hoy se improvisa ante {noun_bit}."
+    )
+    traza = (
+        f"**Traza.** Cada decisión (automática o humana) deja registro para el siguiente ciclo. "
+        f"Sin traza, «{name}» vuelve a evaporarse en memoria personal; con traza, "
+        f"el síntoma deja de reinventarse en cada episodio."
+    )
+    return [tipicidad, excepcion, traza]
+
+
 def build_internal_phenomenon_markdown(case: Any) -> str:
     """Análisis interno tipo «Siete Puntas» a partir de P01–P07."""
     analysis = _get_analysis(case)
@@ -41,6 +136,11 @@ def build_internal_phenomenon_markdown(case: Any) -> str:
     client = p01.get("client_name") or getattr(case, "client_name", "Cliente")
     domain = p01.get("domain") or getattr(case, "domain", "")
     now = datetime.now().strftime("%d/%m/%Y")
+    phenomenon = _txt(
+        summary.get("phenomenon_named") or p03.get("phenomenon_named"),
+        "el fenómeno operativo",
+    )
+    symptom = _txt(p01.get("symptom"), "")
 
     lines: list[str] = [
         f"# Análisis fenomenológico — {client}",
@@ -53,7 +153,7 @@ def build_internal_phenomenon_markdown(case: Any) -> str:
         f"| Área | {domain} |",
         f"| Sector | {p01.get('sector') or '—'} |",
         f"| Fecha | {now} |",
-        f"| Fenómeno | {summary.get('phenomenon_named') or p03.get('phenomenon_named') or '—'} |",
+        f"| Fenómeno | {phenomenon} |",
         f"| Gates | {'OK' if summary.get('gates_passed') else 'REVISAR'} |",
         "",
         "---",
@@ -78,7 +178,7 @@ def build_internal_phenomenon_markdown(case: Any) -> str:
             lines.append(f"- {inc}")
         lines.append("")
 
-        lines += ["---", "", "## 01 · Epojé — suspensión del nombre falso", ""]
+    lines += ["---", "", "## 01 · Epojé — suspensión del nombre falso", ""]
 
     for naive in p02.get("naive_diagnoses") or []:
         if isinstance(naive, dict):
@@ -104,9 +204,8 @@ def build_internal_phenomenon_markdown(case: Any) -> str:
         ("6", "RESOLVER"),
         ("7", "TRANSFORMAR"),
     ]
-    for i, lens in enumerate(p03.get("lenses_used") or []):
-        if not isinstance(lens, dict):
-            continue
+    lenses = [ln for ln in (p03.get("lenses_used") or []) if isinstance(ln, dict)]
+    for i, lens in enumerate(lenses):
         tradition = lens.get("tradition") or lens.get("id") or "Lente"
         if i < len(_PUNTA_LABELS):
             num, verb = _PUNTA_LABELS[i]
@@ -118,6 +217,27 @@ def build_internal_phenomenon_markdown(case: Any) -> str:
         if lens.get("finding"):
             lines.append(f"**Hallazgo:** {lens['finding']}")
         lines.append("")
+
+        next_label = None
+        if i + 1 < len(lenses):
+            nxt = lenses[i + 1]
+            nxt_trad = nxt.get("tradition") or nxt.get("id") or f"Punta {i + 2}"
+            if i + 1 < len(_PUNTA_LABELS):
+                n2, v2 = _PUNTA_LABELS[i + 1]
+                next_label = f"Punta {n2} · {v2} — {nxt_trad}"
+            else:
+                next_label = str(nxt_trad)
+        revela, no_explica, puente = _lens_expansions(
+            lens, phenomenon=phenomenon, next_label=next_label, idx=i
+        )
+        lines += [
+            f"**Qué revela:** {revela}",
+            "",
+            f"**Qué no explica sola:** {no_explica}",
+            "",
+            f"**Puente a la siguiente punta:** {puente}",
+            "",
+        ]
 
     lines += _line("Fenómeno nombrado (convergencia)", p03.get("phenomenon_named"))
     lines += _line("Síntesis de las siete", p03.get("convergence_summary"))
@@ -133,18 +253,40 @@ def build_internal_phenomenon_markdown(case: Any) -> str:
     tech = p04.get("technical_contradiction") or {}
     phys = p04.get("physical_contradiction") or {}
     motor = p04.get("resolution_motor") or {}
+    if not isinstance(motor, dict):
+        motor = {}
+    motor_name = _txt(
+        motor.get("name")
+        or p04.get("motor_name")
+        or summary.get("resolution_motor"),
+        "Motor de resolución",
+    )
+    motor_rule = _txt(
+        motor.get("rule")
+        or p04.get("motor_rule")
+        or summary.get("resolution_rule"),
+    )
 
-    if tech.get("statement"):
+    if isinstance(tech, dict) and tech.get("statement"):
         lines += _line("Contradicción técnica", tech["statement"])
-    if phys.get("statement"):
+    if isinstance(phys, dict) and phys.get("statement"):
         lines += _line("Contradicción física", phys["statement"])
-    if motor.get("name"):
-        lines.append(f"### Motor de resolución: {motor['name']}")
+    if motor_name:
+        lines.append(f"### Motor de resolución: {motor_name}")
         lines.append("")
-    if motor.get("rule"):
-        lines += _line("Regla", motor["rule"])
+    if motor_rule:
+        lines += _line("Regla", motor_rule)
     if motor.get("ideal_direction"):
         lines += _line("Dirección ideal", motor["ideal_direction"])
+
+    lines += [
+        "## Lectura operativa del motor",
+        "",
+    ]
+    for para in _motor_operative_reading(
+        motor_name=motor_name, rule=motor_rule, symptom=symptom
+    ):
+        lines += [para, ""]
 
     lines += ["---", "", "## 04 · Localización — subsistemas y acoplamientos", ""]
 
@@ -525,12 +667,37 @@ def build_technical_solution_markdown(case: Any) -> str:
         "El motor no es un tablero: son agentes/flujos que se disparan por cambio de estado.",
         "",
     ]
-    # Map first processes to agent sketches
+    # Map first processes to agent sketches (anclados al proceso del caso)
+    symptom_txt = str(p01.get("symptom") or payload.get("symptom") or "")
     agent_hints = [
-        ("Suceso de entrada al proceso núcleo", "Clasificar tipicidad → precargar lo repetible → marcar 20% para ajuste humano"),
-        ("Suceso de aprobación / cierre de etapa", "Autogenerar el acoplamiento al siguiente subsistema (sin rearmar a mano)"),
-        ("Suceso de cierre / delta real", "Registrar traza → nueva versión de la biblioteca de criterio"),
-        ("Suceso de incidencia / ticket", "Resolver activo por identidad → abrir trabajo; escalar si sale de umbral"),
+        (
+            f"Entrada a «{sprint_seed[0] if sprint_seed else 'proceso núcleo'}» (nuevo caso / solicitud)",
+            "Clasificar tipicidad → precargar lo repetible → marcar 20% para ajuste humano",
+            f"Síntoma / solicitud de entrada; tipologías o reglas ya versionadas; historial del proceso «{sprint_seed[0] if sprint_seed else 'núcleo'}»",
+            "Clasificación tipicidad; borrador precargado; flag de ajuste humano; traza de decisión",
+            "Si confianza baja o Δ fuera de banda → escala a experto del proceso; no bloquea el resto del flujo",
+        ),
+        (
+            "Aprobación / cierre de etapa aguas arriba",
+            "Autogenerar el acoplamiento al siguiente subsistema (sin rearmar a mano ni por chat)",
+            "Documento/estado aprobado; catálogo de lo recurrente; lead times / proveedores vivos si aplica",
+            "Solicitud/OC o paquete de acoplamiento; ruteo por compuerta 80/20; alerta de atraso",
+            "Material nuevo o monto fuera de rango → gate humano; si no hay dueño → cola de excepción con traza",
+        ),
+        (
+            "Cierre / delta real del ciclo",
+            "Registrar traza → nueva versión de la biblioteca de criterio",
+            "Resultado real vs propuesto; overrides humanos; faltantes / deltas del cierre",
+            "cierre_delta; nueva versión de criterio; override_log consolidado",
+            "Si el delta no cierra o falta evidencia → no versiona a ciegas; pide calibración",
+        ),
+        (
+            "Incidencia / ticket / señal de falla",
+            "Resolver identidad → abrir trabajo; escalar si sale de umbral",
+            "Identidad de activo/unidad; historial básico; criticidad declarada",
+            "Ticket/trabajo abierto; vínculo a historial; semáforo de criticidad",
+            "Sin historial o criticidad alta → escala a humano; no inventa identidad",
+        ),
     ]
     for idx, proc in enumerate(sprint_seed):
         hint = agent_hints[idx] if idx < len(agent_hints) else agent_hints[-1]
@@ -539,7 +706,10 @@ def build_technical_solution_markdown(case: Any) -> str:
             "",
             f"- **Disparador (ejemplo):** {hint[0]}",
             f"- **Comportamiento:** {hint[1]}",
-            f"- **Humano (20%):** solo lo atípico o fuera de umbral.",
+            f"- **Humano (20%):** solo lo atípico o fuera de umbral en «{proc}».",
+            f"- **Datos que lee:** {hint[2]}",
+            f"- **Datos que escribe:** {hint[3]}",
+            f"- **Fallo / escala:** {hint[4]}",
             "",
         ]
 
@@ -574,7 +744,191 @@ def build_technical_solution_markdown(case: Any) -> str:
         "",
         f"**Siguiente ladrillo inmediato:** {next_step}",
         "",
+        "---",
+        "",
+        "## Datos / entidades del dominio",
+        "",
+        "*Propuesta de modelo* para implementación — no es lock-in a ERPNext ni a un DocType concreto. "
+        "Los nombres se inventan a partir de los sustantivos del caso (procesos, subsistemas, fenómeno, motor, síntoma).",
+        "",
+        "| Entidad (propuesta) | Campos clave | Propósito | Proceso dueño |",
+        "|---|---|---|---|",
     ]
+
+    # Inventar entidades DocType-like desde tokens del caso
+    blob_tokens = " ".join(
+        [
+            symptom_txt,
+            str(phenomenon),
+            str(motor),
+            " ".join(str(p) for p in processes),
+            " ".join(
+                str(s.get("name") if isinstance(s, dict) else s)
+                for s in (subsystems or [])
+            ),
+        ]
+    ).lower()
+    entity_catalog: list[tuple[str, str, str, str]] = []
+    # Siempre: caso / unidad de trabajo + traza
+    owner0 = sprint_seed[0] if sprint_seed else "Proceso núcleo"
+    entity_catalog.append(
+        (
+            "CasoOperativo",
+            "id, cliente_ref, estado, tipicidad, confianza, created_at",
+            "Unidad de trabajo que atraviesa la cadena de sucesos",
+            owner0,
+        )
+    )
+    if any(k in blob_tokens for k in ("tipolog", "tipicidad", "tipo")):
+        entity_catalog.append(
+            (
+                "Tipologia",
+                "nombre, version, reglas_json, activa, owner",
+                "Plantilla reutilizable del saber repetible (80%)",
+                next((p for p in sprint_seed if "criter" in p.lower() or "tipolog" in p.lower() or "cotiz" in p.lower()), owner0),
+            )
+        )
+    if any(k in blob_tokens for k in ("apu", "presupuesto", "kit")):
+        entity_catalog.append(
+            (
+                "APU / KitCriterio",
+                "codigo, items[], cantidades, unidad, version_criterio",
+                "Precarga de lo repetible hacia cotización / presupuesto",
+                next(
+                    (p for p in sprint_seed if any(x in p.lower() for x in ("apu", "cotiz", "presup", "criter", "kit"))),
+                    owner0,
+                ),
+            )
+        )
+    if any(k in blob_tokens for k in ("requis", "compra", "material", "oc", "orden")):
+        entity_catalog.append(
+            (
+                "Requisicion",
+                "origen_caso, items[], proveedor_sugerido, monto_est, estado, lead_time",
+                "Acoplamiento automático post-aprobación hacia compras / OC",
+                next(
+                    (p for p in sprint_seed if any(x in p.lower() for x in ("requis", "compra", "material"))),
+                    owner0,
+                ),
+            )
+        )
+    if any(k in blob_tokens for k in ("cotiz", "presupuesto", "propuesta")):
+        entity_catalog.append(
+            (
+                "Cotizacion",
+                "caso_id, borrador_pct, ajustes_humano, total, estado",
+                "Borrador precargado + zona de ajuste humano (20%)",
+                next((p for p in sprint_seed if "cotiz" in p.lower() or "presup" in p.lower()), owner0),
+            )
+        )
+    if "whatsapp" in blob_tokens or "whats" in blob_tokens or "chat" in blob_tokens:
+        entity_catalog.append(
+            (
+                "CanalInformal (registro)",
+                "origen, mensaje_ref, caso_vinculado, timestamp, convertido_a_suceso",
+                "Capturar señales que hoy viven en chat y convertirlas en suceso auditable — no reemplazar WhatsApp el día 1",
+                sprint_seed[-1] if sprint_seed else "Visibilidad",
+            )
+        )
+    entity_catalog.append(
+        (
+            "OverrideLog",
+            "caso_id, valor_sistema, valor_humano, usuario, motivo, ts",
+            "Traza de toda corrección humana sobre propuesta del sistema",
+            "Gobernanza / todos los sprints",
+        )
+    )
+    entity_catalog.append(
+        (
+            "CierreDelta",
+            "caso_id, propuesto, real, delta, alimenta_version",
+            "Memoria del ciclo → nueva versión de la biblioteca de criterio",
+            sprint_seed[2] if len(sprint_seed) > 2 else "Memoria / traza",
+        )
+    )
+    # Añadir una entidad por proceso del seed si aún no hay cobertura
+    existing_owners = {e[3].lower() for e in entity_catalog}
+    for proc in sprint_seed:
+        if proc.lower() not in existing_owners and not any(proc.lower()[:6] in e[0].lower() for e in entity_catalog):
+            safe = "".join(c if c.isalnum() else "" for c in proc.title())[:28] or "EntidadProceso"
+            entity_catalog.append(
+                (
+                    f"Estado{safe}",
+                    "caso_id, estado, owner, updated_at, evidencia",
+                    f"Estado operable de «{proc}» visible sin preguntar",
+                    proc,
+                )
+            )
+
+    for name, fields, purpose, owner in entity_catalog[:10]:
+        lines.append(f"| **{name}** | `{fields}` | {purpose} | {owner} |")
+    lines += [
+        "",
+        "*Implementación traduce estas entidades al esquema del ERP/orquestador elegido; lo fijo es el propósito y el dueño de proceso.*",
+        "",
+        "---",
+        "",
+        "## Cadena de sucesos (happy path)",
+        "",
+        "Cadena numerada que amarra los procesos del alcance. Cada eslabón: "
+        "**disparador → acción del sistema → gate humano (si aplica) → siguiente proceso → escritura en memoria.**",
+        "",
+    ]
+    chain_procs = list(sprint_seed) or ["Proceso núcleo"]
+    for i, proc in enumerate(chain_procs):
+        nxt = chain_procs[i + 1] if i + 1 < len(chain_procs) else "Biblioteca de criterio (nueva versión)"
+        prev = chain_procs[i - 1] if i > 0 else "señal de entrada / síntoma operativo"
+        lines += [
+            f"{i + 1}. **Trigger:** cambio de estado en «{prev}» abre trabajo en «{proc}».",
+            f"   - **Acción del sistema:** clasifica tipicidad / precarga lo repetible / propone el siguiente acoplamiento según motor «{motor}».",
+            f"   - **Gate humano:** solo si atípico, confianza baja o fuera de umbral deóntico.",
+            f"   - **Siguiente proceso:** «{nxt}».",
+            f"   - **Escritura en memoria:** override_log (si hubo ajuste) + estado de «{proc}» +, al cerrar el ciclo, cierre_delta.",
+            "",
+        ]
+    lines += [
+        f"**Cierre del ciclo:** el delta real alimenta una nueva versión del criterio — "
+        f"así cada obra/caso enseña al siguiente sin depender de una sola cabeza ni de hilos de chat.",
+        "",
+        "---",
+        "",
+        "## Criterios de aceptación por sprint seed",
+        "",
+        "Definition of Done concreto por capacidad del borrador de sprints "
+        "(nombres del cliente/proceso; no métricas comerciales inventadas).",
+        "",
+    ]
+    for i, proc in enumerate(sprint_seed, 1):
+        pl = proc.lower()
+        lines.append(f"### Sprint {i} — {proc}")
+        lines.append("")
+        if any(k in pl for k in ("requisi", "compra", "purchase", "material")):
+            bullets = [
+                f"Con un caso real de {client}, un documento aprobado en aguas arriba genera la requisición/OC agrupada sin rearmar a mano.",
+                f"La compuerta 80/20 rutea lo estándar vs lo excepcional en «{proc}» y deja override_log si hay intervención.",
+                f"Si la requisición sale tarde respecto al lead time, el sistema alerta — no depende de que alguien lo persiga por chat.",
+            ]
+        elif any(k in pl for k in ("cotiz", "presupuesto", "apu", "kit", "criterio", "tipolog")):
+            bullets = [
+                f"Un caso típico de {client} sale precargado (~80%) desde tipología/APU/kit versionado en «{proc}».",
+                f"El 20% atípico queda marcado explícitamente para el experto; cada ajuste escribe override_log.",
+                f"Queda demostrable que el borrador no se armó desde cero ni solo desde memoria oral.",
+            ]
+        elif any(k in pl for k in ("manten", "activo", "equipo", "ticket", "cmms")):
+            bullets = [
+                f"Un ticket en «{proc}» resuelve el activo por identidad y muestra historial básico sin repreguntar.",
+                "Criticidad alta o sin historial escala a humano con traza; lo rutinario abre trabajo solo.",
+                f"La demo usa un activo/caso real de {client}, no un dataset sintético.",
+            ]
+        else:
+            bullets = [
+                f"El estado de las unidades en «{proc}» se ve en un tablero/semáforo sin preguntar por chat.",
+                f"Los cierres o señales de campo alimentan el estado de «{proc}» con traza auditable.",
+                f"Sponsor técnico de {client} valida en demo que ya no hace falta «perseguir» el estado a mano.",
+            ]
+        for b in bullets:
+            lines.append(f"- {b}")
+        lines.append("")
 
     # Research anclado (solo si limpio)
     if use_g06 or use_g07 or use_g08:

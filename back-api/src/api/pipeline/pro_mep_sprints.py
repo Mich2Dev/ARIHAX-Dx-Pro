@@ -52,70 +52,178 @@ def _process_list(analysis: dict[str, Any]) -> list[str]:
     ]
 
 
-def _sprint_blueprint(name: str, idx: int, *, motor: str, hinge: str, client: str) -> dict[str, Any]:
+def _symptom_snip(symptom: str, max_len: int = 72) -> str:
+    s = " ".join(_clean(symptom).split())
+    if not s:
+        return ""
+    if len(s) <= max_len:
+        return s
+    return s[: max_len - 1].rstrip() + "…"
+
+
+def _sprint_blueprint(
+    name: str,
+    idx: int,
+    *,
+    motor: str,
+    hinge: str,
+    client: str,
+    symptom: str = "",
+) -> dict[str, Any]:
     low = name.lower()
+    snip = _symptom_snip(symptom)
+    ancla = f" (ancla: «{snip}»)" if snip else ""
+
     if any(k in low for k in ("requisi", "compra", "purchase", "material")):
         meta = (
             f"Cuando lo aprobado en el proceso aguas arriba está listo, la orden / requisición "
             f"se genera sola — sin que nadie persiga a nadie en {client}."
         )
         dentro = [
-            "Stand-up del sistema de operaciones + orquestación por sucesos",
-            "Catálogo de lo recurrente (80%) y proveedores/precios vivos",
-            "Flujo «aprobado → solicitud/OC» con compuerta deóntica",
-            "Alerta si la requisición sale tarde respecto al lead time",
+            f"Stand-up de operaciones + orquestación por sucesos para «{name}»",
+            f"Catálogo de lo recurrente (80%) y proveedores/precios vivos en {client}",
+            f"Flujo «aprobado → solicitud/OC» en «{name}» con compuerta deóntica",
+            f"Alerta si la requisición de «{name}» sale tarde respecto al lead time",
         ]
         fuera = [
             "Ingesta fina / motor de tipicidad completo (sprint de criterio)",
             "Mantenimiento predictivo y visibilidad total de obra",
         ]
         hecho = (
-            "Con una obra/caso real, un documento aprobado produce automáticamente "
+            f"Con una obra/caso real de {client}, un documento aprobado produce automáticamente "
             "las órdenes agrupadas por proveedor, ruteadas por la compuerta 80/20, "
             "y una alerta si sale tarde — sin puente humano entre aprobación y OC."
         )
+        roles = [
+            f"Sponsor técnico de {client} (aprueba umbrales de «{name}»)",
+            "Implementador (orquestación + modelo de requisición/OC)",
+            "Dueño de compras / materiales (valida catálogo y lead times)",
+        ]
+        datos = [
+            f"Estado aprobado aguas arriba → items de requisición en «{name}»",
+            "Proveedor sugerido, monto estimado, lead time, estado de OC",
+            "override_log si el gate humano interviene",
+        ]
+        riesgos = [
+            f"Catálogo incompleto: lo «estándar» de «{name}» sigue saliendo como excepción.",
+            "Lead times desactualizados → alertas falsas o silencio ante atraso real.",
+            "Si el suceso de aprobación no es confiable, el acoplamiento se dispara mal.",
+        ]
+        tareas = [
+            f"Ambiente + accesos; anclar motor «{motor}» al flujo de «{name}»{ancla}",
+            f"Modelar datos de requisición/OC de «{name}» (items, proveedor, lead time, estado)",
+            f"Armar suceso «aprobado → solicitud/OC» + compuerta 80/20 en «{name}»",
+            f"Probar con caso real de {client}: agrupa por proveedor, alerta atraso, override_log",
+            f"Demo con sponsor: requisición de «{name}» sin puente humano + lista de calibraciones",
+        ]
     elif any(k in low for k in ("cotiz", "presupuesto", "apu", "kit", "criterio")):
         meta = (
             f"Clasificar tipicidad y precargar lo repetible del criterio de {client}; "
             "el humano solo ajusta el 20% atípico."
         )
         dentro = [
-            "Biblioteca de criterio versionada (kits/reglas)",
-            "Clasificador de tipicidad + generador de borrador",
+            f"Biblioteca de criterio versionada (tipologías / APU / kits) para «{name}»",
+            f"Clasificador de tipicidad + generador de borrador en «{name}»",
             "Marcado explícito del 20% para ajuste humano",
             "Override_log de cada corrección",
         ]
         fuera = ["Compras end-to-end (si aún no está)", "CMMS completo"]
         hecho = (
-            "Un caso típico sale precargado al ~80% desde la biblioteca; "
+            f"Un caso típico de {client} en «{name}» sale precargado al ~80% desde la biblioteca; "
             "el experto ajusta excepciones y queda traza del override."
         )
+        roles = [
+            f"Experto de criterio / cotización en {client}",
+            "Implementador (biblioteca versionada + clasificador)",
+            "Sponsor técnico (acepta % tipicidad y umbrales)",
+        ]
+        datos = [
+            f"Tipología / APU / kit versionado que alimenta «{name}»",
+            "Borrador precargado, % tipicidad, zona de ajuste humano",
+            "override_log (valor sistema / valor humano / motivo)",
+        ]
+        riesgos = [
+            f"Sembrar tipologías flojas hace que «{name}» precargue basura y pierda confianza.",
+            "Sin override_log, el 20% atípico no enseña a la siguiente versión.",
+            "Confundir marca de software con biblioteca de criterio (el activo es el saber).",
+        ]
+        tareas = [
+            f"Ambiente + accesos; anclar motor «{motor}» a tipicidad de «{name}»{ancla}",
+            f"Versionar tipologías/APU/kits del dominio de «{name}» (campos, dueño, vigencia)",
+            f"Clasificador + borrador precargado + marcado del 20% atípico en «{name}»",
+            f"Caso real de {client}: medir precarga, capturar overrides, no armar desde cero",
+            f"Demo: cotización/presupuesto de «{name}» al ~80% + calibraciones pendientes",
+        ]
     elif any(k in low for k in ("manten", "activo", "equipo", "ticket", "cmms")):
         meta = "Sembrar hoja de vida / identidad de activo para no empezar de cero en cada ticket."
         dentro = [
-            "Identidad de equipo (QR / código)",
+            f"Identidad de equipo (QR / código) en el alcance de «{name}»",
             "Registro de falla y ubicación",
-            "Apertura de trabajo desde ticket",
+            f"Apertura de trabajo desde ticket en «{name}»",
             "Escala si criticidad alta o sin historial",
         ]
         fuera = ["Predicción avanzada", "SLA comercial recurrente (negocio aparte)"]
         hecho = (
-            "Un ticket resuelve el activo por identidad, muestra historial básico "
+            f"Un ticket en «{name}» resuelve el activo por identidad, muestra historial básico "
             "y abre trabajo sin repreguntar desde cero."
         )
+        roles = [
+            f"Responsable de mantenimiento / activos en {client}",
+            "Implementador (identidad + ticket → trabajo)",
+            "Operador de campo (valida QR/código y registro de falla)",
+        ]
+        datos = [
+            "Identidad de activo, ubicación, historial básico",
+            f"Ticket / trabajo abierto desde «{name}»",
+            "Criticidad y motivo de escala a humano",
+        ]
+        riesgos = [
+            "Activos sin identidad única → el ticket vuelve a preguntar desde cero.",
+            "Criticidad mal calibrada: o todo escala, o nada escala.",
+            f"Historial vacío en el piloto de «{name}» deja la demo sin evidencia.",
+        ]
+        tareas = [
+            f"Ambiente + accesos; anclar motor «{motor}» a tickets de «{name}»{ancla}",
+            f"Definir identidad de activo y campos mínimos de hoja de vida para «{name}»",
+            f"Flujo ticket → resolve identidad → abrir trabajo (+ escala por criticidad)",
+            f"Probar con activo/caso real de {client}; verificar historial y escala",
+            f"Demo de «{name}»: ticket sin repreguntar + lista de calibraciones",
+        ]
     else:
         meta = f"Hacer visible el estado del trabajo en {name} sin tener que preguntar."
         dentro = [
-            "Tablero de estado por unidad de trabajo",
+            f"Tablero de estado por unidad de trabajo en «{name}»",
             "Semáforo de riesgo / atraso",
-            "Alimentación desde campo o cierres",
+            f"Alimentación desde campo o cierres hacia «{name}»",
             "Lectura gerencial en una pantalla",
         ]
         fuera = ["Visión por computador / analítica avanzada (horizonte)"]
         hecho = (
-            "El avance de las unidades en curso se ve en un tablero con semáforo, "
+            f"El avance de las unidades en «{name}» se ve en un tablero con semáforo, "
             "sin depender de WhatsApp como sistema de registro."
         )
+        roles = [
+            f"Dueño operativo de «{name}» en {client}",
+            "Implementador (tablero + ingestión de estado)",
+            "Sponsor (valida que ya no hace falta perseguir por chat)",
+        ]
+        datos = [
+            f"Estado por unidad de trabajo en «{name}»",
+            "Semáforo de riesgo / atraso; fuente de última actualización",
+            "Señales de campo / cierre que alimentan el tablero",
+        ]
+        riesgos = [
+            f"Si el tablero de «{name}» no se alimenta solo, vuelve el chat como sistema.",
+            "Semáforos sin dueño de dato → semáforo decorativo.",
+            "Sobrecargar la primera pantalla con KPI comerciales inventados (fuera de alcance).",
+        ]
+        tareas = [
+            f"Ambiente + accesos; anclar motor «{motor}» a visibilidad de «{name}»{ancla}",
+            f"Modelo de estado de «{name}» (unidad, semáforo, última señal, dueño)",
+            f"Ingestión desde cierres/campo → tablero de «{name}» (sin chat como registro)",
+            f"Probar con unidades reales de {client}; verificar semáforo y traza",
+            f"Demo: estado de «{name}» visible sin preguntar + calibraciones",
+        ]
 
     return {
         "n": idx,
@@ -128,13 +236,10 @@ def _sprint_blueprint(name: str, idx: int, *, motor: str, hinge: str, client: st
         "hecho": hecho,
         "motor": motor,
         "hinge": hinge,
-        "tareas": [
-            f"Día 1–2: ambiente + accesos; anclar motor «{motor}»",
-            "Día 3–5: modelo de datos del sprint (tablas / documentos del dominio)",
-            "Día 6–8: flujo por suceso + compuerta (herramienta que elija implementación)",
-            "Día 9–10: prueba con caso real; log de overrides; criterios de aceptación",
-            "Cierre: demo con sponsor técnico + lista de calibraciones",
-        ],
+        "roles": roles,
+        "datos": datos,
+        "riesgos": riesgos,
+        "tareas": tareas,
     }
 
 
@@ -158,6 +263,7 @@ def build_mep_and_sprints_markdown(case: Any) -> str:
     rule = _clean(summary.get("resolution_rule") or p04.get("motor_rule"), "")
     hinge = _clean(summary.get("hinge_question") or p05.get("hinge_question"), "")
     next_step = _clean(summary.get("next_operational_step") or p07.get("next_operational_step"), "")
+    symptom = _clean(p01.get("symptom") or payload.get("symptom"), "")
     gates = bool(
         summary.get("gates_passed")
         if summary.get("gates_passed") is not None
@@ -166,7 +272,7 @@ def build_mep_and_sprints_markdown(case: Any) -> str:
     now = datetime.now().strftime("%d/%m/%Y")
     processes = _process_list(analysis)
     sprints = [
-        _sprint_blueprint(name, i, motor=motor, hinge=hinge, client=client)
+        _sprint_blueprint(name, i, motor=motor, hinge=hinge, client=client, symptom=symptom)
         for i, name in enumerate(processes, 1)
     ]
 
@@ -233,6 +339,44 @@ def build_mep_and_sprints_markdown(case: Any) -> str:
         "",
         "---",
         "",
+        "## Dependencias entre sprints",
+        "",
+    ]
+    if len(sprints) >= 1:
+        lines.append(
+            f"- **SP1 · {sprints[0]['name']}** abre el acoplamiento más caro "
+            f"(pregunta bisagra); no depende de tipicidad completa."
+        )
+    if len(sprints) >= 2:
+        lines.append(
+            f"- **SP2 · {sprints[1]['name']}** sedimenta criterio/tipicidad; "
+            f"se beneficia de señales de estado ya estabilizadas en SP1."
+        )
+    if len(sprints) >= 3:
+        lines.append(
+            f"- **SP3 · {sprints[2]['name']}** escribe memoria / delta; "
+            f"requiere que SP1–SP2 dejen override_log y cierres utilizables."
+        )
+    if len(sprints) >= 4:
+        lines.append(
+            f"- **SP4 · {sprints[3]['name']}** da visibilidad; "
+            f"consume estados de los sprints previos — no inventa KPI comerciales."
+        )
+    lines += [
+        "- **Regla:** no adelantar un sprint si el anterior no dejó traza auditable (override_log / estado).",
+        "",
+        "---",
+        "",
+        "## Definition of Ready (antes de SP1)",
+        "",
+        f"- Fenómeno y motor acordados («{phenomenon}» / «{motor}») y kill critic en lectura compartida.",
+        "- Caso real de piloto elegido (no dataset sintético) y dueño operativo nominado.",
+        "- Accesos a ambiente + fuentes mínimas de dato del proceso SP1.",
+        "- Criterios de aceptación de SP1 escritos y firmados por sponsor técnico.",
+        "- Lista explícita de lo que queda fuera (no precios comerciales inventados en el plan).",
+        "",
+        "---",
+        "",
         "## 03 · Tecnología (recordatorio)",
         "",
         "Capacidades: operaciones, orquestación por sucesos, motor de criterio, biblioteca versionada, "
@@ -261,9 +405,15 @@ def build_mep_and_sprints_markdown(case: Any) -> str:
             "",
             f"**Duración orientativa:** {sp['duration']}",
             "",
-            "### Dentro de alcance",
+            "### Roles",
             "",
         ]
+        for r in sp["roles"]:
+            lines.append(f"- {r}")
+        lines += ["", "### Datos tocados", ""]
+        for d in sp["datos"]:
+            lines.append(f"- {d}")
+        lines += ["", "### Dentro de alcance", ""]
         for d in sp["dentro"]:
             lines.append(f"- {d}")
         lines += ["", "### Fuera de alcance", ""]
@@ -280,6 +430,9 @@ def build_mep_and_sprints_markdown(case: Any) -> str:
         ]
         for t in sp["tareas"]:
             lines.append(f"- {t}")
+        lines += ["", "### Riesgos del sprint", ""]
+        for r in sp["riesgos"]:
+            lines.append(f"- {r}")
         if hinge and sp["n"] == 1:
             lines += ["", f"**Verificación bisagra en este sprint:** {hinge}", ""]
         lines += ["", "---", ""]
