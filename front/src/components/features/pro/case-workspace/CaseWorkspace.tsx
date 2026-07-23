@@ -2664,7 +2664,6 @@ function SelloSection({
 
           {canApprove && (
             <div style={{ marginTop: 22, display: "grid", gap: 10 }}>
-              {recoveredStages.length > 0 && (
               {hadCoherenceSafeguard && (
                 <div
                   role="status"
